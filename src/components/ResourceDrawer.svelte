@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Converter, ConverterState } from '../game/engine';
-  import { game, ui, select, toggleConverter, resourceTrend } from '../ui/session.svelte';
+  import { game, ui, select, toggleConverter, togglePanel, resourceTrend } from '../ui/session.svelte';
   import { num } from '../ui/format';
 
   let { id }: { id: string } = $props();
@@ -61,6 +61,11 @@
       }
     }
 
+    /** Storage upgrades that raise this resource's limit. */
+    const room = game.storage
+      .filter((u) => !u.bought && u.capacity.some((c) => c.resource === r))
+      .map((u) => ({ id: u.id, name: u.name, amount: u.capacity.find((c) => c.resource === r)!.amount }));
+
     const upgrades = game.upgrades
       .filter((u) => !u.bought && u.costs.some((k) => k.resource === r))
       .filter((u) => !u.host || game.discovered.has(u.host.id))
@@ -85,19 +90,19 @@
         : null,
       rotsFrom: game.resources.filter((x) => x.def.fade?.into === r.id),
       regen: r.def.regen ?? 0,
-      prod: game.productivityDef?.res === r.id
-        ? {
-            parts: game.productivityParts(),
-            target: Math.max(game.productivityDef.min, Math.min(100, game.productivityTarget())),
-            work: game.workFactor(),
-          }
-        : null,
+      health: game.healthDef?.res === r.id ? { parts: game.healthParts() } : null,
+      prod: game.healthDef?.productivity.res === r.id ? { health: game.health(), work: game.workFactor() } : null,
+      /** Injuries: how much they slow down manual work now. */
+      slow: game.injuryDef?.res === r.id ? { speed: game.injurySpeed(), points: game.injuryDef.speed } : null,
+      /** A part of Health. */
+      healthPart: game.healthParts().find((p) => p.resource === r) ?? null,
       ratio: Math.max(0, Math.min(1, r.amount / r.max)),
       makers,
       users,
       hiddenMakers,
       hiddenUsers,
       upgrades,
+      room,
       runningUsers: users.filter((u) => u.state !== 'stopped').length,
     };
   });
@@ -162,25 +167,51 @@
     <div class="bar"><div style="width: {view.ratio * 100}%"></div></div>
   </div>
 
-  {#if view.prod}
-    {@const h = view.prod}
+  {#if view.health}
     <section>
-      <h3>Where it comes from <small>heading to {Math.round(h.target)}%</small></h3>
+      <h3>What it's made of <small>100 points in all</small></h3>
       <ul class="health">
-        {#each h.parts as p}
-          <li class:penalty={p.penalty}>
-            <span>{p.name}</span>
-            <span class="hbar"><span style="width: {(Math.abs(p.points) / Math.max(1, p.max)) * 100}%"></span></span>
-            <b>{p.penalty && Math.round(p.points) !== 0 ? '−' : ''}{Math.abs(Math.round(p.points))}</b><small>/{p.max}</small>
+        {#each view.health.parts as p (p.name)}
+          <li class:penalty={p.inverse && p.points < p.max - 0.5}>
+            <span>{p.resource.def.icon} {p.name}</span>
+            <span class="hbar"><span style="width: {(p.points / Math.max(1, p.max)) * 100}%"></span></span>
+            <b>{Math.round(p.points)}</b><small>/{p.max}</small>
           </li>
         {/each}
       </ul>
       <p class="note-text">
-        The good ones together are 110: missing a little still gets you to 100%. 🤒 Disease and 🤕 Injuries take points away.
-        Productivity moves slowly towards where it's heading (never below 1%).
-        Now everything you make by hand (nodes that use ⚡ Stamina) is ×{h.work.toFixed(2)}.
+        Each part gives its points while you have enough of it. Food runs out slowly, so Health drops unless you keep eating a bit of
+        everything; 🤒 Disease takes its part away. 💪 Productivity slowly follows Health.
       </p>
     </section>
+  {/if}
+
+  {#if view.prod}
+    <section>
+      <h3>How it works <small>following ❤️ Health {Math.round(view.prod.health)}%</small></h3>
+      <p class="note-text">
+        Everything you make by hand (nodes that use ⚡ Stamina) is multiplied by it: now ×{view.prod.work.toFixed(2)}.
+        It slowly follows ❤️ Health: it takes about a quarter of an hour to catch up most of the way (never below 1%).
+      </p>
+    </section>
+  {/if}
+
+  {#if view.slow}
+    <section>
+      <h3>What it does <small>manual work at {Math.round(view.slow.speed * 100)}% speed</small></h3>
+      <p class="note-text">
+        Injuries slow down everything you do by hand (nodes that use ⚡ Stamina): {view.slow.points
+          .map(([at, speed]) => `${speed >= 1 ? 'no slowdown' : `${Math.round(speed * 100)}% speed`} at ${at}`)
+          .join(', ')}. Hard work hurts much less in 👕 Clothes; Injuries heal slowly by themselves, and bandages help a little.
+      </p>
+    </section>
+  {/if}
+
+  {#if view.healthPart}
+    {@const p = view.healthPart}
+    <p class="note-text">
+      ❤️ Part of Health: {Math.round(p.points)} of {p.max} points{p.inverse ? ' (all of them while you have none)' : ''}.
+    </p>
   {/if}
 
   {#if view.fade || view.regen || view.rotsFrom.length}
@@ -202,7 +233,7 @@
     </section>
   {/if}
 
-  {#if !view.prod}
+  {#if !view.prod && !view.health}
     <section>
       <h3>Made by <small>per cycle</small></h3>
       {@render rowList(view.makers, view.hiddenMakers, view.rotsFrom.length ? 'No node makes this.' : 'Nothing makes this yet.')}
@@ -211,6 +242,22 @@
     <section>
       <h3>Used by <small>{view.runningUsers} of {view.users.length} running</small></h3>
       {@render rowList(view.users, view.hiddenUsers, 'Nothing uses this yet.')}
+    </section>
+  {/if}
+
+  {#if view.room.length}
+    <section>
+      <h3>More room <small>limit {num(res.max)}</small></h3>
+      <ul class="rows">
+        {#each view.room as u (u.id)}
+          <li>
+            <button class="link" onclick={() => togglePanel('storage')} title="Open the Storage panel">
+              <span class="name">📦 {u.name}</span>
+            </button>
+            <span class="amount">+{num(u.amount)}</span>
+          </li>
+        {/each}
+      </ul>
     </section>
   {/if}
 

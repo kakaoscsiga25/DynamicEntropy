@@ -7,6 +7,7 @@
     return {
       build: game.buildings.filter((u) => u.isBuyable()).length,
       research: game.research.filter((u) => u.isBuyable()).length,
+      storage: game.storage.filter((u) => u.isBuyable()).length,
     };
   });
   /** Research shows up once the dream journal (where Insight comes from) is discovered. */
@@ -35,9 +36,13 @@
   </div>
 
   <nav>
-    <button class="build" class:active={ui.panel === 'build'} onclick={() => togglePanel('build')} title="Home, workshops, gear and storage">
+    <button class="build" class:active={ui.panel === 'build'} onclick={() => togglePanel('build')} title="Home, workshops and gear">
       🏠 <span class="long">Build</span>
       {#if buyable.build > 0}<span class="count">{buyable.build}</span>{/if}
+    </button>
+    <button class="build" class:active={ui.panel === 'storage'} onclick={() => togglePanel('storage')} title="Storage: more room for your resources">
+      📦 <span class="long">Storage</span>
+      {#if buyable.storage > 0}<span class="count">{buyable.storage}</span>{/if}
     </button>
     {#if researchSeen}
       <button class="build" class:active={ui.panel === 'research'} onclick={() => togglePanel('research')} title="Research: paid with Insight from your dream journal">

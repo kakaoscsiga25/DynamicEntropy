@@ -2,10 +2,11 @@
   import type { Converter, Recipe } from '../game/engine';
   import { game, ui, select, toggleConverter, setPace, setThrottle, sharpen } from '../ui/session.svelte';
   import { PACE_MIN, PACE_STEP, TICK_MS } from '../game/engine';
-  import { NODE_W, NODE_H, displayLines, type DisplayLine } from '../ui/layout';
+  import { NODE_W, NODE_H, displayLines, protectLines, type DisplayLine } from '../ui/layout';
   import { num } from '../ui/format';
   import RecipeChip from './RecipeChip.svelte';
   import PartsBar from './PartsBar.svelte';
+  import ProtectRow from './ProtectRow.svelte';
   import { STATE_LABEL } from './states';
   import { settleTemp } from './fire';
 
@@ -37,6 +38,16 @@
       ruled: blocking.some((r) => r.guard),
       rules: conv.guards.filter((g) => g.guard?.enabled).map((g) => g.guard!.label),
       factor: conv.growthFactor(),
+      /** Injuries slow down manual work (1 = not slowed). */
+      slow: conv.slowedByInjury ? game.injurySpeed() : 1,
+      boost: conv.def.boost
+        ? {
+            on: conv.boosted(),
+            text: conv.def.boost.speed ? `×${num(conv.def.boost.speed)}` : `×${num(conv.def.boost.output ?? 1)}`,
+            title: `${conv.def.boost.label} (a fire at ${conv.def.boost.heat[0]}–${conv.def.boost.heat[1]}°): ${conv.boosted() ? 'on now' : 'no fire in range now'}`,
+          }
+        : null,
+      protect: !!protectLines(conv),
       buyable: conv.upgrades.filter((u) => u.isBuyable()).length,
       open: conv.upgrades.filter((u) => !u.bought).length,
       pace: conv.pace,
@@ -147,6 +158,14 @@
           >×{view.factor.toFixed(1)}</span
         >
       {/if}
+      {#if view.boost}
+        <span class="boost" class:on={view.boost.on} title={view.boost.title}>🔥{view.boost.text}</span>
+      {/if}
+      {#if view.slow < 0.995}
+        <span class="slow" title="Injuries slow down manual work: cycles take longer ({Math.round(view.slow * 100)}% speed)"
+          >🐢{Math.round(view.slow * 100)}%</span
+        >
+      {/if}
       {#if view.rules.length}
         <span class="rule" class:holding={view.ruled} title="Automatic rule: {view.rules.join('; ')}">🤖</span>
       {/if}
@@ -172,6 +191,9 @@
         {/each}
       </div>
     </div>
+    {#if view.protect}
+      <ProtectRow {conv} />
+    {/if}
     {#if view.throttle !== null}
       <div class="slider-row" title="Wood per cycle: more wood, hotter fire. It settles at the temperature on the right.">
         <span class="lbl">🪵</span>
@@ -425,8 +447,32 @@
   .growth.max {
     color: var(--ok);
   }
-  :global(.far) .growth {
+  :global(.far) .growth,
+  :global(.far) .boost,
+  :global(.far) .slow,
+  :global(.far) .body > :global(.protect) {
     display: none; /* overview: the name matters more */
+  }
+  .boost,
+  .slow {
+    flex: none;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .boost {
+    color: var(--muted);
+    opacity: 0.6;
+  }
+  .boost.on {
+    color: #ffcf9e;
+    opacity: 1;
+  }
+  .slow {
+    min-width: 4.5ch;
+    text-align: right;
+    color: #f2a3a3;
   }
   /* pace in the strip: only in the zoomed-out overview (no slider there) */
   .power .pace,

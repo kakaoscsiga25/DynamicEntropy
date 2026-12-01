@@ -8,6 +8,8 @@ export interface Bot {
   description: string;
   /** Called before every tick; may start/stop converters and buy upgrades. */
   act(game: Game): void;
+  /** The stage of the game the bot is in (shown in the timeline when it changes). */
+  stage?(game: Game): string;
 }
 
 export interface SimOptions {
@@ -17,6 +19,8 @@ export interface SimOptions {
   stuckHours?: number;
   /** Start from a prepared game (default: a fresh one). */
   game?: Game;
+  /** The goal: stop when it's reached (default: the final upgrade is bought). */
+  done?: (game: Game) => boolean;
 }
 
 export interface NodeStats {
@@ -52,6 +56,7 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
   const maxTicks = hoursToTicks(opts.maxHours);
   const stuckTicks = hoursToTicks(opts.stuckHours ?? 2);
   const final = game.upgrades.find((u) => u.def.final);
+  const done = opts.done ?? (() => !!final?.bought);
   const wakeUp = game.converters.find((c) => c.id === 'wake_up');
 
   const events: SimResult['events'] = [];
@@ -66,10 +71,16 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
   let stuck = false;
   let sleeps = 0;
   let t = 0;
+  let stage: string | undefined;
 
   for (; t < maxTicks; t++) {
     const bought = game.boughtOrder.length;
     bot.act(game);
+    const now = bot.stage?.(game);
+    if (now !== stage) {
+      stage = now;
+      events.push({ tick: t, text: `── stage: ${now}` });
+    }
     for (const id of game.boughtOrder.slice(bought)) {
       events.push({ tick: t, text: `bought ${game.upgrade(id).name}` });
       lastProgress = t;
@@ -101,7 +112,7 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
       if (r.amount <= 1e-9) s.ticksEmpty++;
     }
 
-    if (final?.bought) {
+    if (done(game)) {
       finishTick = t + 1;
       break;
     }

@@ -15,8 +15,11 @@ export const FIXTURE: GameData = {
   resources: [
     res('stamina', 100, { start: 100, awake: true }),
     res('dreaming', 100, { dream: true }),
+    res('health', 100, { start: 100 }),
     res('productivity', 100, { start: 100 }),
     res('sickness', 100),
+    res('injury', 200),
+    res('clothes', 20),
     res('food', 100, { fade: { rate: 0.1 } }),
     res('apple', 100, { fade: { rate: 0.05, into: 'compost', yield: 0.5 } }),
     res('compost', 100),
@@ -93,6 +96,17 @@ export const FIXTURE: GameData = {
       needs: [{ res: 'food', amount: 1 }, { res: 'stamina', amount: 0, atMost: 0.5, ofMax: true }],
       makes: [{ res: 'stamina', amount: 10 }],
     }),
+    // Hard work: 4 Injuries a cycle, only 1 when it can wear 1 Clothes.
+    node('dig', {
+      needs: [{ res: 'stamina', amount: 10 }, { res: 'clothes', amount: 1, optional: true, protects: true }],
+      makes: [{ res: 'clay', amount: 1 }, { res: 'injury', amount: 4, worn: 1, byproduct: true }],
+    }),
+    // Twice as fast and ×1.5 output by a fire at 20–60°.
+    node('dry', {
+      boost: { heat: [20, 60], speed: 2, output: 1.5, label: 'By the fire' },
+      needs: [{ res: 'clay', amount: 1 }],
+      makes: [{ res: 'brick', amount: 1 }],
+    }),
   ],
   upgrades: [
     { id: 'steady_pace', name: 'Steady pace', unlocks: 'pace', section: 'mind', costs: [], changes: [] },
@@ -105,7 +119,11 @@ export const FIXTURE: GameData = {
     },
     { id: 'build_kiln', name: 'Kiln', section: 'home', costs: [{ res: 'brick', amount: 5 }], changes: [] },
     { id: 'cellar', name: 'Cellar', section: 'home', costs: [], changes: [], fade: [{ res: 'apple', factor: 0.5 }] },
-    { id: 'hut', name: 'Hut', section: 'home', costs: [], changes: [], home: 20 },
+    { id: 'sturdy', name: 'Sturdy clothes', section: 'home', costs: [], changes: [], lasts: [{ res: 'clothes', factor: 0.5 }] },
+    {
+      id: 'gloves', name: 'Gloves', costs: [],
+      changes: [{ converter: 'dig', mode: 'by', needs: [{ res: 'clothes', amount: 1 }], makes: [{ res: 'injury', worn: -0.5 }] }],
+    },
     { id: 'axe', name: 'Axe', tool: true, costs: [], changes: [{ converter: 'chop', mode: 'by', makes: [{ res: 'wood', amount: 1 }] }] },
     { id: 'big_field', name: 'Big field', costs: [], changes: [{ converter: 'field', mode: 'by', makes: [{ res: 'wheat', amount: 2 }] }] },
   ] satisfies UpgradeDef[],
@@ -113,23 +131,22 @@ export const FIXTURE: GameData = {
 };
 
 /**
- * The same game with Productivity (sources: food stock 30 points, warmth 20,
- * home 20; base 40; Sickness takes away up to 80).
+ * The same game with Health (Food 40 points while ≥ 50, Clothes 20 while ≥ 5,
+ * No sickness 40; Productivity follows it fast: 0.5 a second) and Injuries that
+ * slow manual work (none up to 10, 60% speed at 100, 10% at 200).
  */
-export const FIXTURE_PRODUCTIVITY: GameData = {
+export const FIXTURE_HEALTH: GameData = {
   ...FIXTURE,
-  productivity: {
-    res: 'productivity',
-    base: 40,
-    sources: [
-      { kind: 'stock', name: 'Food', res: 'food', points: 30, full: 50 },
-      { kind: 'heat', name: 'Warmth', points: 20, full: 30 },
-      { kind: 'home', name: 'Home', points: 20 },
-      { kind: 'penalty', name: 'Sickness', res: 'sickness', points: 80, full: 100 },
+  health: {
+    res: 'health',
+    parts: [
+      { kind: 'stock', name: 'Food', res: 'food', points: 40, full: 50 },
+      { kind: 'stock', name: 'Clothes', res: 'clothes', points: 20, full: 5 },
+      { kind: 'inverse', name: 'No sickness', res: 'sickness', points: 40, full: 100 },
     ],
-    rate: 0.5,
-    min: 1,
+    productivity: { res: 'productivity', rate: 0.5, min: 1 },
   },
+  injury: { res: 'injury', speed: [[10, 1], [100, 0.6], [200, 0.1]] },
 };
 
 /** Ticks in one cycle at 100% pace (10). */

@@ -1,12 +1,12 @@
 // Save / load. Saves use stable ids (not display names), so renaming things in
 // the content files doesn't break saves. Saves of an older format (before the
-// Productivity rework: format 3 and older, v1.x) don't fit the game and are not loaded.
+// Health / Injuries rework: format 4 and older, v1.x) don't fit the game and are not loaded.
 
 import type { Cycle, Game } from './engine.ts';
 
 export const SAVE_KEY = 'dynamic-entropy-save';
 const LEGACY_KEYS = ['save_version', 'save_resources', 'save_upgrades', 'save_playtime'];
-export const SAVE_FORMAT = 4;
+export const SAVE_FORMAT = 5;
 
 /** Per-node settings and state that aren't the defaults. */
 export interface NodeSave {

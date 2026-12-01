@@ -1,22 +1,47 @@
-// Command line entry point:  npm run sim [-- --bot planner --hours 24 --all]
-//   --bot NAME     which bot plays (planner, all-on). Default: every bot.
-//   --hours N      maximum game time to simulate (default 24)
-//   --stuck N      give up after N hours without any purchase/discovery (default 2)
-//   --full         also print node / resource statistics
+// Command line entry point:  npm run sim [-- options]
+//
+// By default the micro bot plays the real game, goal after goal (see
+// segments.ts). At every goal its game is saved, and every other bot plays the
+// next segment from that same save. A table shows each segment's game time:
+// the micro bot's, and how much slower the others are (×).
+//   --bot NAME     only this bot besides micro (default: all but idle)
+//   --segment ID   only this segment (clothes, forge, final)
+//   --game         every bot plays the whole game in one go instead (with its timeline)
+//   --hours N      maximum game time of one run (default 500)
+//   --stuck N      give up after N hours without any purchase / discovery (default 24)
+//   --full         also print every run's timeline, node and resource statistics
 
-import { TICKS_PER_SECOND } from '../game/engine.ts';
-import { BOTS } from './bots.ts';
-import { simulate, type SimResult } from './simulate.ts';
+import { Game, TICKS_PER_SECOND } from '../game/engine.ts';
+import { restore, serialize, type SaveData } from '../game/save.ts';
+import { BOTS, knownResources, startAt } from './bots.ts';
+import { SEGMENTS } from './segments.ts';
+import { simulate, type Bot, type SimResult } from './simulate.ts';
 
 const args = process.argv.slice(2);
 const arg = (name: string) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args[i + 1] : undefined;
 };
-const hours = Number(arg('hours') ?? 24);
-const stuckHours = Number(arg('stuck') ?? 2);
+const hours = Number(arg('hours') ?? 500);
+const stuckHours = Number(arg('stuck') ?? 24);
 const full = args.includes('--full');
-const botNames = arg('bot') ? [arg('bot')!] : Object.keys(BOTS);
+const wholeGame = args.includes('--game');
+const REFERENCE = 'micro';
+const botNames = arg('bot') ? [arg('bot')!] : Object.keys(BOTS).filter((n) => n !== 'idle' && (wholeGame || n !== REFERENCE));
+const segmentIds = arg('segment') ? [arg('segment')!] : SEGMENTS.map((s) => s.id);
+
+for (const name of botNames) {
+  if (!BOTS[name]) {
+    console.error(`Unknown bot "${name}". Available: ${Object.keys(BOTS).join(', ')}`);
+    process.exit(1);
+  }
+}
+for (const id of segmentIds) {
+  if (!SEGMENTS.some((s) => s.id === id)) {
+    console.error(`Unknown segment "${id}". Available: ${SEGMENTS.map((s) => s.id).join(', ')}`);
+    process.exit(1);
+  }
+}
 
 function time(ticks: number): string {
   const s = Math.floor(ticks / TICKS_PER_SECOND);
@@ -27,9 +52,9 @@ function time(ticks: number): string {
 
 const pct = (part: number, total: number) => `${total ? Math.round((part / total) * 100) : 0}%`.padStart(4);
 
-function report(r: SimResult) {
+function report(r: SimResult, title: string) {
   const out: string[] = [];
-  out.push(`=== Bot "${r.bot.name}": ${r.bot.description}`);
+  out.push(`=== ${title}`);
   if (r.finishTick !== null) out.push(`FINISHED in ${time(r.finishTick)} game time.`);
   else if (r.stuck) out.push(`STUCK: no progress for a long time, gave up at ${time(r.ticks)}.`);
   else out.push(`NOT FINISHED after ${time(r.ticks)}.`);
@@ -45,32 +70,107 @@ function report(r: SimResult) {
   out.push('', 'Timeline:');
   for (const e of r.events) out.push(`  ${time(e.tick).padStart(8)}  ${e.text}`);
 
-  if (full) {
-    out.push('', 'Nodes (share of time since discovered):   run  wait  full   off   int   mostly waiting for');
-    for (const n of r.nodes.values()) {
-      const s = n.states;
-      const total = s.ok + s.stopped + s.noInput + s.full + s.interrupted;
-      const top = [...n.blockedBy.entries()].sort((a, b) => b[1] - a[1])[0];
-      out.push(
-        `  ${n.name.padEnd(38)} ${pct(s.ok, total)}  ${pct(s.noInput, total)}  ${pct(s.full, total)}  ${pct(s.stopped, total)}  ${pct(s.interrupted, total)}   ${top ? `${top[0]} (${pct(top[1], total).trim()})` : ''}`,
-      );
-    }
-    out.push('', 'Resources:                 avg   full  empty');
-    for (const s of r.resources.values()) {
-      out.push(`  ${s.name.padEnd(22)} ${(s.sum / r.ticks).toFixed(1).padStart(6)}  ${pct(s.ticksFull, r.ticks)}  ${pct(s.ticksEmpty, r.ticks)}`);
-    }
+  out.push('', 'Nodes (share of time since discovered):   run  wait  full   off   int   mostly waiting for');
+  for (const n of r.nodes.values()) {
+    const s = n.states;
+    const total = s.ok + s.stopped + s.noInput + s.full + s.interrupted;
+    const top = [...n.blockedBy.entries()].sort((a, b) => b[1] - a[1])[0];
+    out.push(
+      `  ${n.name.padEnd(38)} ${pct(s.ok, total)}  ${pct(s.noInput, total)}  ${pct(s.full, total)}  ${pct(s.stopped, total)}  ${pct(s.interrupted, total)}   ${top ? `${top[0]} (${pct(top[1], total).trim()})` : ''}`,
+    );
+  }
+  out.push('', 'Resources:                 avg   full  empty');
+  for (const s of r.resources.values()) {
+    out.push(`  ${s.name.padEnd(22)} ${(s.sum / r.ticks).toFixed(1).padStart(6)}  ${pct(s.ticksFull, r.ticks)}  ${pct(s.ticksEmpty, r.ticks)}`);
   }
   console.log(out.join('\n') + '\n');
 }
 
-for (const name of botNames) {
-  const bot = BOTS[name];
-  if (!bot) {
-    console.error(`Unknown bot "${name}". Available: ${Object.keys(BOTS).join(', ')}`);
-    process.exit(1);
-  }
-  const started = performance.now();
-  const result = simulate(bot, { maxHours: hours, stuckHours });
-  report(result);
-  console.log(`(simulated in ${((performance.now() - started) / 1000).toFixed(1)}s)\n`);
+/** Where a segment starts: the micro bot's game when it got there (null: a new game). */
+interface Start {
+  save: SaveData;
+  known: string[];
 }
+
+/** One bot plays one segment, from where the micro bot started it. */
+function playSegment(bot: Bot, index: number, start: Start | null): SimResult {
+  const game = new Game();
+  if (start) restore(game, start.save);
+  startAt(game, index, start?.known ?? []);
+  return simulate(bot, { maxHours: hours, stuckHours, game, done: SEGMENTS[index].done });
+}
+
+const started = performance.now();
+
+if (wholeGame) {
+  for (const name of botNames) {
+    const game = new Game();
+    startAt(game, 0);
+    const r = simulate(BOTS[name], { maxHours: hours, stuckHours, game });
+    report(r, `Bot "${name}", whole game: ${BOTS[name].description}`);
+  }
+} else {
+  const indexes = segmentIds.map((id) => SEGMENTS.findIndex((s) => s.id === id));
+  const last = Math.max(...indexes);
+
+  // The micro bot plays the real game up to the last segment asked for.
+  const micro = BOTS[REFERENCE];
+  const game = new Game();
+  startAt(game, 0);
+  const starts: (Start | null)[] = [];
+  const microTimes: (number | null)[] = [];
+  for (let i = 0; i <= last; i++) {
+    starts.push(i === 0 ? null : { save: serialize(game, 0, 'sim'), known: knownResources(game) });
+    const r = simulate(micro, { maxHours: hours, stuckHours, game, done: SEGMENTS[i].done });
+    microTimes.push(r.finishTick);
+    if (full && indexes.includes(i)) report(r, `Bot "${REFERENCE}" (the real game), segment ${i + 1}: ${SEGMENTS[i].name} (${SEGMENTS[i].goal})`);
+    if (r.finishTick === null) {
+      console.log(`${REFERENCE} / ${SEGMENTS[i].name}: ${r.stuck ? 'stuck' : 'not finished'} at ${time(r.ticks)}: the later segments can't start.`);
+      break;
+    }
+  }
+
+  /** Ticks to the goal per segment and bot (null: didn't get there, undefined: not played). */
+  const results = new Map<string, (number | null | undefined)[]>([[REFERENCE, indexes.map((i) => microTimes[i])]]);
+  for (const name of botNames) {
+    results.set(
+      name,
+      indexes.map((index) => {
+        if (index >= starts.length) return undefined;
+        const r = playSegment(BOTS[name], index, starts[index]);
+        const s = SEGMENTS[index];
+        if (full) report(r, `Bot "${name}", segment ${index + 1}: ${s.name} (${s.goal}), from the micro bot's game`);
+        else if (r.finishTick === null) console.log(`${name} / ${s.name}: ${r.stuck ? 'stuck' : 'not finished'} at ${time(r.ticks)}`);
+        return r.finishTick;
+      }),
+    );
+  }
+
+  const names = [REFERENCE, ...botNames];
+  const W = 17;
+  const label = (i: number) => `${i + 1} ${SEGMENTS[i].name} (${SEGMENTS[i].goal})`;
+  const first = Math.max(28, ...indexes.map((i) => label(i).length)) + 2;
+  const cell = (t: number | null | undefined, ref: number | null | undefined, isRef: boolean) => {
+    if (t === undefined) return '–'.padStart(W);
+    if (t === null) return 'stuck'.padStart(W);
+    const ratio = !isRef && ref ? ` ×${(t / ref).toFixed(1)}`.padStart(7) : ''.padStart(7);
+    return `${time(t)}${ratio}`.padStart(W);
+  };
+  const lines = [''.padEnd(first) + names.map((n, i) => (i === 0 ? `${n} (real game)` : n).padStart(W)).join('')];
+  indexes.forEach((index, row) => {
+    const ref = results.get(REFERENCE)![row];
+    lines.push(label(index).padEnd(first) + names.map((n) => cell(results.get(n)![row], ref, n === REFERENCE)).join(''));
+  });
+  if (indexes.length > 1) {
+    const sum = (n: string) => {
+      const list = results.get(n)!;
+      return list.some((t) => t === null || t === undefined) ? null : list.reduce<number>((a, t) => a + (t ?? 0), 0);
+    };
+    const ref = sum(REFERENCE);
+    lines.push('Total'.padEnd(first) + names.map((n) => cell(sum(n), ref, n === REFERENCE)).join(''));
+  }
+  console.log(`\nGame time to each goal; every bot starts a segment from the ${REFERENCE} bot's game:\n`);
+  console.log(lines.join('\n'));
+}
+
+console.log(`\n(simulated in ${((performance.now() - started) / 1000).toFixed(1)}s)`);

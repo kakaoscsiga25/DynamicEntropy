@@ -18,11 +18,15 @@ export interface DisplayLine {
   base: number;
 }
 
+/**
+ * The rows of a card's input or output table. Protection (Clothes worn, the
+ * Injuries they prevent) has its own row on the card (see protectLines).
+ */
 export function displayLines(c: Converter, side: 'in' | 'out'): DisplayLine[] {
   const out: DisplayLine[] = [];
   for (const r of side === 'in' ? c.needs : c.makes) {
     const kind = side === 'out' ? 'out' : r.kind;
-    if (kind === 'none') continue;
+    if (kind === 'none' || r.protects || r.worn !== null) continue;
     const amount = side === 'in' ? c.inAmount(r) : c.output(r);
     const same = out.find((d) => d.recipe.resource === r.resource && d.kind === kind && kind !== 'heat' && d.recipe.byproduct === r.byproduct);
     if (same) {
@@ -35,6 +39,13 @@ export function displayLines(c: Converter, side: 'in' | 'out'): DisplayLine[] {
   return out;
 }
 
+/** Protection of a node: the Clothes it wears and the Injuries they prevent (null if it has none). */
+export function protectLines(c: Converter): { gear: Recipe; hurt: Recipe } | null {
+  const gear = c.needs.find((n) => n.protects);
+  const hurt = c.makes.find((m) => m.worn !== null);
+  return gear && hurt ? { gear, hurt } : null;
+}
+
 /**
  * How tall a node's card is, at most a couple of pixels off (islands make room
  * for it, lines attach to its bottom).
@@ -44,6 +55,7 @@ export function nodeHeight(c: Converter, game: Game): number {
   let h = 40 + rows * 22;
   if (c.throttle !== null) h += 26;
   if (c.parts.length) h += 26;
+  if (protectLines(c)) h += 22;
   if (c.def.wear) h += 22;
   if (c.pacable && game.paceMax() > 0) h += 22;
   return Math.max(NODE_H, h);

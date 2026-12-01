@@ -49,10 +49,10 @@ describe('content', () => {
   test('loads (every id it refers to exists) and has exactly one final upgrade, on Wake up', () => {
     const finals = game.upgrades.filter((u) => u.def.final);
     expect(finals.map((u) => u.host?.id)).toEqual(['wake_up']);
-    for (const u of [...game.buildings, ...game.research]) expect(DATA.sections.map((s) => s.id)).toContain(u.def.section);
+    for (const u of [...game.buildings, ...game.research, ...game.storage]) expect(DATA.sections.map((s) => s.id)).toContain(u.def.section);
     // Research is paid with Insight only (and every Insight upgrade is in Research).
     expect(game.research.length).toBeGreaterThan(0);
-    for (const u of game.buildings) expect(u.costs.map((c) => c.resource.id), u.id).not.toContain('insight');
+    for (const u of [...game.buildings, ...game.storage]) expect(u.costs.map((c) => c.resource.id), u.id).not.toContain('insight');
     for (const u of game.research) expect(u.costs.map((c) => c.resource.id), u.id).toEqual(['insight']);
   });
 
@@ -61,6 +61,40 @@ describe('content', () => {
     expect(game.resources.map((r) => r.id).filter((id) => !have.has(id))).toEqual([]);
     expect(game.converters.map((c) => c.id).filter((id) => !nodes.has(id))).toEqual([]);
     expect(game.upgrades.map((u) => u.id).filter((id) => !bought.has(id))).toEqual([]);
+  });
+
+  test('the Storage panel has every upgrade that gives more room (and nothing else)', () => {
+    expect(game.storage.length).toBeGreaterThan(0);
+    for (const u of game.upgrades) expect(game.storage.includes(u), u.id).toBe(u.capacity.length > 0);
+  });
+
+  test('waking up needs more than the storage holds at first (120–150%): Storage upgrades are a must', () => {
+    const final = game.upgrades.find((u) => u.def.final)!;
+    for (const c of final.costs) {
+      expect(c.amount / c.resource.max, c.resource.id).toBeGreaterThanOrEqual(1.2);
+      expect(c.amount / c.resource.max, c.resource.id).toBeLessThanOrEqual(1.5);
+    }
+  });
+
+  test('two fires, at 80° and 220°, cover every work that needs heat (and every fire bonus)', () => {
+    for (const c of game.converters) {
+      for (const range of [c.def.heat, c.def.boost?.heat]) {
+        if (!range) continue;
+        const [lo, hi] = range;
+        expect([80, 220].some((t) => t >= lo && t <= hi), `${c.id}: ${lo}–${hi}°`).toBe(true);
+      }
+    }
+  });
+
+  test('the Furnace gets to 300° with every upgrade and all the wood it can burn (not more)', () => {
+    const g = new Game();
+    for (let i = 0; i < 5; i++) for (const u of g.upgrades) if (!u.def.final && !u.bought && u.requirementsMet()) u.apply();
+    const furnace = g.converter('furnace');
+    const heat = g.fireOf(furnace)!;
+    const settle = (heat.amount * furnace.def.throttle!.max) / furnace.cycleSeconds(1) / heat.resource.fadeRate;
+    expect(settle).toBeGreaterThan(290);
+    expect(settle).toBeLessThan(310);
+    expect(heat.resource.max).toBe(300);
   });
 
   test('every cost fits in storage (with all storage built)', () => {
@@ -73,12 +107,27 @@ describe('content', () => {
     }
   });
 
-  test("Productivity's good sources add up to 110, the Home points of all buildings fill the Home source", () => {
-    const p = DATA.productivity!;
-    const good = p.sources.filter((s) => s.kind !== 'penalty');
-    expect(p.base + good.reduce((s, x) => s + x.points, 0)).toBe(110);
-    const home = good.find((s) => s.kind === 'home')!;
-    expect(game.upgrades.reduce((s, u) => s + (u.def.home ?? 0), 0)).toBe(home.points);
+  test('Health: its parts add up to 100, and you start healthy', () => {
+    const h = DATA.health!;
+    expect(h.parts.reduce((sum, p) => sum + p.points, 0)).toBe(100);
+    expect(new Game().health()).toBe(100);
+  });
+
+  test('every node that hurts can be done in clothes, and hurts less in them', () => {
+    for (const c of game.converters) {
+      const hurt = c.makes.find((m) => m.resource.id === 'injury');
+      if (!hurt) continue;
+      expect(c.needs.some((n) => n.protects && n.resource.id === 'clothes'), c.id).toBe(true);
+      expect(hurt.worn, c.id).toBeLessThan(hurt.amount);
+    }
+  });
+
+  test('Tools are only for late upgrades: nothing that costs a Tool is needed for an upgrade that costs none', () => {
+    const costsTool = (id: string) => game.upgrade(id).costs.some((c) => c.resource.id === 'tool');
+    for (const u of game.upgrades) {
+      if (costsTool(u.id)) continue;
+      for (const r of u.def.requires ?? []) expect(costsTool(r), `${u.id} needs ${r}`).toBe(false);
+    }
   });
 
   test("cards on the map don't overlap at their biggest (every upgrade, pace slider), with room for lines", () => {

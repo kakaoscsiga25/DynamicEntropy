@@ -90,17 +90,24 @@ The mechanics, in short:
 ### Balancing with the simulator
 
 ```bash
-npm run sim                      # every bot, up to 24h of game time
-npm run sim -- --bot micro --full --hours 12
+npm run sim                                 # the segment table (below)
+npm run sim -- --bot visit-10m --segment forge --full
+npm run sim -- --game --bot micro           # one bot plays the whole game in one go
 ```
 
-Bots play the game headlessly (thousands of times faster than real time) and
-report when they finished, the purchase timeline, how often each node was
-running / waiting (and for what), and how full each resource was. Run it after
-changing numbers in `content/`. Bots: `micro` (micromanages every tick),
-`planner` (sensible, no micromanagement), `visit-10m` / `visit-30m` (check in
-every 10 / 30 minutes), `idle` (turns everything on once; doesn't have to
-finish). The visitors need longer limits: `--hours 30 --stuck 4`.
+Bots play the game headlessly (thousands of times faster than real time). The
+game is cut into segments, each ending with a goal (`src/sim/segments.ts`): a
+full wardrobe, the first Tool (with the Furnace), waking up. The `micro` bot
+(micromanages every tick) plays the real game; whenever it reaches a goal, its
+game is saved, and every other bot plays the next segment from that same save.
+The table shows the micro bot's time for each segment, and how much slower the
+others are (×). Every bot works only for the current goal (plus staying healthy
+and research). Bots: `micro`, `visit-5m` / `visit-10m` / `visit-30m` (check in
+every 5 / 10 / 30 minutes and micromanage for 10 seconds), `idle` (turns
+everything on once; doesn't have to finish; only with `--bot idle`). `--full`
+prints each run's timeline, how often each node was running / waiting (and for
+what), and how full each resource was. Run it after changing numbers in
+`content/`.
 
 (Until v2.0 the rules were verified to match v1.3.2 exactly by a "golden" replay
 test; it was retired when the rules started to change. See git history.)

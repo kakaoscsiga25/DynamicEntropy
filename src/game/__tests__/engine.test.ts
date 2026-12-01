@@ -1,7 +1,7 @@
 // Tests for the engine's rules, on a small made-up game (fixture.ts).
 import { describe, expect, test } from 'vitest';
 import { paceEfficiency, paceOutput, wearFactor } from '../engine.ts';
-import { CYCLE, FIXTURE_PRODUCTIVITY, run, testGame } from './fixture.ts';
+import { CYCLE, FIXTURE_HEALTH, run, testGame } from './fixture.ts';
 
 describe('cycles', () => {
   test('a cycle lasts 1 s (10 ticks): inputs when it starts, outputs when it ends', () => {
@@ -370,11 +370,17 @@ describe('automatic rules (guards)', () => {
   });
 });
 
-describe('productivity', () => {
-  test('follows the sum of its sources (capped at 100) and scales manual work only', () => {
-    const g = testGame(FIXTURE_PRODUCTIVITY);
+describe('health and productivity', () => {
+  test('Health is the sum of its parts; Productivity follows it slowly and scales manual work only', () => {
+    const g = testGame(FIXTURE_HEALTH);
     expect(g.productivity()).toBe(100); // starts full
-    expect(g.productivityTarget()).toBe(40);
+    // Nothing to eat, no clothes: only "No sickness" is left.
+    expect(g.healthParts().map((p) => [p.name, Math.round(p.points)])).toEqual([['Food', 0], ['Clothes', 0], ['No sickness', 40]]);
+    expect(g.health()).toBe(40);
+    g.tick();
+    expect(g.resource('health').amount).toBe(40);
+    expect(g.productivity()).toBeLessThan(100);
+    expect(g.productivity()).toBeGreaterThan(90); // it follows slowly
     run(g, 200);
     expect(g.productivity()).toBeCloseTo(40, 0);
     expect(g.workFactor()).toBeCloseTo(0.4, 2);
@@ -384,30 +390,104 @@ describe('productivity', () => {
     expect(chop.output(chop.makes[0])).toBeCloseTo(0.4, 2);
     expect(g.converter('fishing').workFactor()).toBe(1); // no Stamina: not manual work
 
-    g.buy('hut');
-    g.resource('fire').amount = 60;
+    // A part gives its points in proportion up to its `full` stock, never more.
+    g.resource('food').amount = 25;
+    expect(g.healthParts()[0].points).toBeCloseTo(20);
     g.resource('food').amount = 100;
-    expect(g.productivityParts().map((p) => [p.name, Math.round(p.points)])).toEqual([
-      ['Base', 40], ['Food', 30], ['Warmth', 20], ['Home', 20], ['Sickness', 0],
-    ]);
-    expect(g.productivityTarget()).toBe(110);
-    for (let i = 0; i < 300; i++) {
-      g.resource('food').amount = 100;
-      g.resource('fire').amount = 60;
-      g.tick();
-    }
-    expect(g.productivity()).toBeCloseTo(100, 0);
+    g.resource('clothes').amount = 5;
+    expect(g.health()).toBe(100);
   });
 
-  test('penalties take points away; it never drops below the minimum', () => {
-    const g = testGame(FIXTURE_PRODUCTIVITY);
+  test('Sickness (an inverse part) takes its points away; Productivity never drops below the minimum', () => {
+    const g = testGame(FIXTURE_HEALTH);
     g.resource('sickness').amount = 50;
-    expect(g.productivityParts().at(-1)).toEqual({ name: 'Sickness', points: -40, max: 80, penalty: true });
-    expect(g.productivityTarget()).toBe(0);
-    g.resource('sickness').amount = 100; // target 40 - 80 = -40
+    expect(g.healthParts().at(-1)).toMatchObject({ name: 'No sickness', points: 20, max: 40, inverse: true });
+    g.resource('sickness').amount = 100;
+    expect(g.health()).toBe(0);
     run(g, 400);
     expect(g.productivity()).toBeCloseTo(1, 3);
     expect(g.workFactor()).toBeCloseTo(0.01, 4);
+  });
+});
+
+describe('injuries and clothes', () => {
+  test('Injuries slow down manual work: not up to 10, 60% speed at 100, 10% at 200', () => {
+    const g = testGame(FIXTURE_HEALTH);
+    const injury = g.resource('injury');
+    for (const [amount, speed] of [[0, 1], [10, 1], [55, 0.8], [100, 0.6], [150, 0.35], [200, 0.1]]) {
+      injury.amount = amount;
+      expect(g.injurySpeed(), `at ${amount}`).toBeCloseTo(speed);
+    }
+    injury.amount = 100;
+    const chop = g.converter('chop');
+    expect(chop.speed()).toBeCloseTo(0.6);
+    expect(chop.cycleSeconds()).toBeCloseTo(1 / 0.6);
+    expect(g.converter('fishing').speed()).toBe(1); // no Stamina: not manual work
+    expect(testGame().injurySpeed()).toBe(1); // a game without Injuries
+    chop.start();
+    run(g, 16); // 16.7 ticks at 60% speed
+    expect(g.resource('wood').amount).toBe(0);
+    run(g, 1);
+    expect(g.resource('wood').amount).toBeCloseTo(1);
+  });
+
+  test('hard work hurts less in clothes: it wears them out, and a part of them protects in part', () => {
+    const g = testGame(FIXTURE_HEALTH);
+    const dig = g.converter('dig');
+    const clothes = g.resource('clothes');
+    const injury = g.resource('injury');
+    const hurt = dig.makes[1];
+    expect(dig.hurtRange(hurt)).toEqual({ bare: 4, worn: 1 });
+    expect(dig.protection()).toBe(0);
+    dig.start();
+    run(g, CYCLE); // no clothes: the full 4
+    expect(injury.amount).toBeCloseTo(4);
+    clothes.amount = 1.5;
+    expect(dig.protection()).toBe(1);
+    expect(dig.output(hurt)).toBeCloseTo(1);
+    run(g, CYCLE); // wears 1 of them: only 1 Injury
+    expect(clothes.amount).toBeCloseTo(0.5);
+    expect(injury.amount).toBeCloseTo(5);
+    expect(dig.protection()).toBeCloseTo(0.5); // only half of what it wears is left
+    run(g, CYCLE);
+    expect(clothes.amount).toBeCloseTo(0);
+    expect(injury.amount).toBeCloseTo(7.5); // 4 − (4 − 1) × 0.5
+  });
+
+  test('gloves: more clothes worn out, much less hurt in them; sturdy clothes last longer', () => {
+    const g = testGame(FIXTURE_HEALTH);
+    const dig = g.converter('dig');
+    const [gear, hurt] = [dig.needs[1], dig.makes[1]];
+    const fx = g.upgrade('gloves').effects()[0].recipes;
+    expect(fx.find((r) => r.kind === 'need')).toMatchObject({ before: { amount: 1 }, after: { amount: 2 } });
+    expect(fx.find((r) => r.kind === 'make')).toMatchObject({ before: { amount: 4, worn: 1 }, after: { amount: 4, worn: 0.5 } });
+    g.buy('gloves');
+    expect(dig.inAmount(gear)).toBe(2);
+    expect(dig.hurtRange(hurt)).toEqual({ bare: 4, worn: 0.5 });
+    g.buy('sturdy');
+    expect(dig.inAmount(gear)).toBe(1);
+  });
+});
+
+describe('working by a fire (boost)', () => {
+  test('faster and more while a fire is in its range; it works without one too', () => {
+    const g = testGame();
+    const dry = g.converter('dry');
+    const fire = g.resource('fire');
+    g.resource('clay').amount = 10;
+    dry.start();
+    expect(dry.boosted()).toBe(false);
+    run(g, CYCLE);
+    expect(g.resource('brick').amount).toBeCloseTo(1);
+    fire.amount = 40;
+    expect(dry.boosted()).toBe(true);
+    expect(dry.speed()).toBe(2);
+    expect(dry.cycleSeconds()).toBeCloseTo(0.5);
+    run(g, CYCLE / 2); // half the time, 1.5 bricks
+    expect(g.resource('brick').amount).toBeCloseTo(2.5);
+    fire.amount = 80; // too hot: out of the range
+    expect(dry.boosted()).toBe(false);
+    expect(dry.speed()).toBe(1);
   });
 });
 

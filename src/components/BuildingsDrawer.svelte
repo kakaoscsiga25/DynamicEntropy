@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A top-bar panel: Build (home, workshops, gear, storage) or Research (Insight).
+  // A top-bar panel: Build (home, workshops, gear), Research (Insight) or Storage (more room).
   import { game, ui, togglePanel, type PanelKind } from '../ui/session.svelte';
   import UpgradeCard from './UpgradeCard.svelte';
 
@@ -9,9 +9,14 @@
 
   const TEXT = {
     build: {
-      kicker: 'Home, workshops & storage',
+      kicker: 'Home, workshops & gear',
       title: '🏠 Build',
-      intro: "Upgrades that aren't tied to one node: your home, workshops, gear and storage.",
+      intro: "Upgrades that aren't tied to one node: your home, workshops, gear and preserving food.",
+    },
+    storage: {
+      kicker: 'More room for your resources',
+      title: '📦 Storage',
+      intro: 'Every resource has a storage limit. Waking up needs more than they hold at first.',
     },
     research: {
       kicker: 'What you learn from your dreams',
@@ -26,7 +31,7 @@
 
   const view = $derived.by(() => {
     ui.frame;
-    const all = panel === 'research' ? game.research : game.buildings;
+    const all = panel === 'research' ? game.research : panel === 'storage' ? game.storage : game.buildings;
     const open = all.filter((u) => !u.bought);
     return {
       sections: game.data.sections

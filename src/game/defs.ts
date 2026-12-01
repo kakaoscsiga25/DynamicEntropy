@@ -25,6 +25,16 @@ export interface RecipeDef {
   optional?: boolean;
   /** Optional needs only: every unit taken gives this much of another resource when the cycle ends. */
   yields?: { res: string; amount: number };
+  /**
+   * Optional needs only: worn for protection (Clothes). The node takes it if there
+   * is some; the share it could wear lowers its `worn` outputs (Injuries).
+   */
+  protects?: boolean;
+  /**
+   * Makes only: how much of this the node makes when it's fully protected (wears
+   * all the Clothes it asks for). `amount` is what it makes without protection.
+   */
+  worn?: number;
 }
 
 /** A resource loses a share of its stock every second ("fades", the game's entropy). */
@@ -114,6 +124,17 @@ export interface PartDef {
   makes?: RecipeDef[];
 }
 
+/** A node that works better by a fire: faster, or makes more (any fire in the range will do). */
+export interface BoostDef {
+  heat: [number, number];
+  /** Cycles run this many times faster while the fire is in range. */
+  speed?: number;
+  /** Main outputs are multiplied by this while the fire is in range. */
+  output?: number;
+  /** Shown on the card and in the details ("Dries faster by a fire"). */
+  label: string;
+}
+
 /** Tools wear out with every cycle once the node uses one (after a `tool` upgrade). */
 export interface WearDef {
   /** Condition lost per finished cycle, in % (100 = new). */
@@ -148,6 +169,8 @@ export interface ConverterDef {
   /** Needs a fire whose temperature is in this range (any fireplace will do): [min, max]. */
   heat?: [number, number];
   growth?: GrowthDef;
+  /** Works better while a fire is in a range (but it works without it too). */
+  boost?: BoostDef;
   throttle?: ThrottleDef;
   parts?: PartDef[];
   wear?: WearDef;
@@ -209,8 +232,8 @@ export interface UpgradeDef {
   capacity?: CostDef[];
   /** Multiplies how fast these resources fade (0.5 = half as fast). */
   fade?: { res: string; factor: number }[];
-  /** A better home: adds this many points to the Home part of Productivity. */
-  home?: number;
+  /** Protective gear lasts longer: nodes wear this share of what they wore before (0.5 = half). */
+  lasts?: { res: string; factor: number }[];
   /** The node now uses a tool: it starts to wear out (see WearDef). */
   tool?: boolean;
   /** An automatic rule on a node (see GuardDef). */
@@ -238,37 +261,49 @@ export interface SectionDef {
   name: string;
   /** One sentence under the section title. */
   intro?: string;
-  /** Which top-bar panel lists it: Build (default) or Research (paid with Insight). */
-  panel?: 'build' | 'research';
+  /** Which top-bar panel lists it: Build (default), Research (paid with Insight) or Storage (more room). */
+  panel?: 'build' | 'research' | 'storage';
 }
 
 /**
- * Where Productivity comes from. Each source gives up to `points`; the base and
- * the sources add up to 110. Penalties take points away.
+ * One part of Health. Every part is worth up to `points` (they add up to 100).
+ * - stock: full points while the stock is at least `full` (nutrition, clothes);
+ *   the stocks fade, so a part slowly drops to 0 unless you refill it.
+ * - inverse: full points with none of it, 0 at `full` or more (Disease).
  */
-export type ProductivitySourceDef =
-  /** A stock (nutrition, clothes): full points at `full` or more. */
-  | { kind: 'stock'; name: string; res: string; points: number; full: number }
-  /** Warmth: full points while the warmest fire is at least `full` degrees. */
-  | { kind: 'heat'; name: string; points: number; full: number }
-  /** Home: the `home` points of the bought buildings, up to `points`. */
-  | { kind: 'home'; name: string; points: number }
-  /** A penalty (Disease, Injuries): takes away up to `points`, all of them at `full` or more. */
-  | { kind: 'penalty'; name: string; res: string; points: number; full: number };
+export interface HealthPartDef {
+  kind: 'stock' | 'inverse';
+  name: string;
+  res: string;
+  points: number;
+  full: number;
+}
 
 /**
- * Productivity: how much your manual work makes. Nodes that use Stamina make
- * output × Productivity / 100. It slowly follows the sum of its sources.
+ * Health: the sum of its parts (0..100), shown as a resource. Productivity (how
+ * much your manual work makes: nodes that use Stamina make output × Productivity
+ * / 100) slowly follows it.
  */
-export interface ProductivityDef {
+export interface HealthDef {
   res: string;
-  /** Always there. */
-  base: number;
-  sources: ProductivitySourceDef[];
-  /** Share of the gap to the target closed per second (it follows its target slowly). */
-  rate: number;
-  /** It never goes below this (%). */
-  min: number;
+  parts: HealthPartDef[];
+  productivity: {
+    res: string;
+    /** Share of the gap to Health closed per second. */
+    rate: number;
+    /** It never goes below this (%). */
+    min: number;
+  };
+}
+
+/**
+ * Injuries slow down manual work (nodes that use Stamina and make something):
+ * cycle speed at a few Injury levels, straight lines in between
+ * ([[10, 1], [100, 0.6]]: no slowdown up to 10, 60% speed at 100).
+ */
+export interface InjuryDef {
+  res: string;
+  speed: [number, number][];
 }
 
 export interface GameData {
@@ -278,5 +313,6 @@ export interface GameData {
   converters: ConverterDef[];
   upgrades: UpgradeDef[];
   sections: SectionDef[];
-  productivity?: ProductivityDef;
+  health?: HealthDef;
+  injury?: InjuryDef;
 }

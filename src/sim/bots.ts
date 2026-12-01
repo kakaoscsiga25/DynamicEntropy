@@ -2,9 +2,10 @@
 // can do: start/stop discovered nodes, set the fuel / field shares / thermostat,
 // sharpen tools and buy upgrades.
 
-import { TICKS_PER_SECOND, type Converter, type Game, type Recipe, type Resource } from '../game/engine.ts';
+import { TICKS_PER_SECOND, type Converter, type Game, type Recipe, type Resource, type Upgrade } from '../game/engine.ts';
 import type { Skill } from '../game/defs.ts';
 import type { Bot } from './simulate.ts';
+import { FURNACE, SEGMENTS, supplyChain } from './segments.ts';
 
 const TWIDDLE = 'twiddling_thumbs';
 
@@ -22,6 +23,25 @@ function buyEverything(game: Game) {
     if (u.def.final || !u.isBuyable()) continue;
     if (u.def.unlocks && !SKILLS.includes(u.def.unlocks)) continue;
     game.buy(u.id);
+  }
+}
+
+/**
+ * Buys what the current segment is about first (the final upgrade only in the
+ * last one); anything else only from what's left over after those are paid for
+ * (so the gloves don't wait because the fabric went into a basket).
+ */
+function buyFocused(game: Game, staged: Upgrade[]) {
+  for (const u of staged) if (u.isBuyable()) game.buy(u.id);
+  const reserved = new Map<Resource, number>();
+  for (const u of staged) {
+    if (u.bought) continue;
+    for (const c of u.costs) reserved.set(c.resource, Math.max(reserved.get(c.resource) ?? 0, c.amount));
+  }
+  for (const u of game.upgrades) {
+    if (u.bought || u.def.final || !u.isBuyable()) continue;
+    if (u.def.unlocks && !SKILLS.includes(u.def.unlocks)) continue;
+    if (u.costs.every((c) => c.resource.amount - c.amount >= (reserved.get(c.resource) ?? 0))) game.buy(u.id);
   }
 }
 
@@ -57,8 +77,6 @@ export const idle: Bot = {
 
 /** Resources each game has had in stock at least once (what a player has "seen"). */
 const seenResources = new WeakMap<Game, Set<string>>();
-/** Until when a bot works towards every upgrade, not just the closest few. */
-const broadUntil = new WeakMap<Game, number>();
 /** The temperatures a bot keeps its fires at. */
 const fireTargets = new WeakMap<Game, number[]>();
 /** When a node that needs a fire last had one in its range. */
@@ -102,9 +120,9 @@ type HeatNeed = { lo: number; hi: number; w: number };
  * With two fires, the second one covers what the first one can't.
  */
 function pickTemperatures(needs: HeatNeed[], current: (number | null)[]): number[] {
-  const all: HeatNeed[] = [...needs, { lo: 12, hi: 100, w: 0.5 }];
+  const all: HeatNeed[] = [...needs, { lo: 25, hi: 300, w: 0.5 }];
   const score = (t: number, list: HeatNeed[]) => list.reduce((s, r) => s + (t >= r.lo && t <= r.hi ? r.w : 0), 0);
-  const candidates = all.flatMap((r) => [r.lo + 4, Math.min(r.hi - 4, r.lo + 10)]).filter((t) => t > 0 && t <= 96);
+  const candidates = all.flatMap((r) => [r.lo + 4, Math.min(r.hi - 4, r.lo + 10)]).filter((t) => t > 0 && t <= 296);
   const best = (list: HeatNeed[], keep: number | null) => {
     let b = candidates[0];
     for (const t of candidates) if (score(t, list) > score(b, list) || (score(t, list) === score(b, list) && t < b)) b = t;
@@ -123,13 +141,93 @@ function pickTemperatures(needs: HeatNeed[], current: (number | null)[]): number
   return temps;
 }
 
+// ------------------------------------------------ the arc of the game
+
+/**
+ * Every planning bot plays the game in the same order, the segments of
+ * segments.ts: a full wardrobe (hard work without clothes hurts, and Injuries
+ * slow down all manual work), then the first Tool (with the Furnace for the
+ * forge's heat), then waking up. A segment, once its goal is reached, stays done.
+ */
+type Stage = string;
+/** In the first segment, no hard work at all above this many Injuries: let them heal first. */
+const CLOTHES_STAGE_INJURY = 30;
+/** Later (before the last segment), hard work rests above this many Injuries (speed below ~80%). */
+const REST_INJURY = 60;
+const segmentIndex = new WeakMap<Game, number>();
+
+/**
+ * Starts a game at a segment (the simulator does it for segment runs): the bot
+ * works towards that segment's goal, and already knows these resources.
+ */
+export function startAt(game: Game, index: number, known: string[] = []) {
+  segmentIndex.set(game, index);
+  seenResources.set(game, new Set(known));
+}
+
+/** The resources a bot has seen in this game (to hand on with a save). */
+export const knownResources = (game: Game): string[] => [...(seenResources.get(game) ?? [])];
+
+/** The segment a bot is in (as last planned). */
+const currentStage = (game: Game): Stage => SEGMENTS[segmentIndex.get(game) ?? 0].id;
+
+/** The segment a bot is in now (it moves on when the goal of the current one is reached). */
+export function stageOf(game: Game): Stage {
+  let i = segmentIndex.get(game) ?? 0;
+  while (i < SEGMENTS.length - 1 && SEGMENTS[i].done(game)) i++;
+  segmentIndex.set(game, i);
+  return SEGMENTS[i].id;
+}
+
+/**
+ * Upgrades the bot works towards in a segment: the ones on the nodes of the
+ * goal's supply chain (a better way to make what the goal needs), more storage
+ * where the goal needs (nearly) all of it (a stock can't be filled to the brim:
+ * a finished cycle waits until all of its output fits), the Furnace on the way
+ * to the first Tool, and in the first segment everything that makes hard work
+ * hurt less. Nothing that costs iron before the forge, or
+ * tools before there are any.
+ */
+function stageUpgrades(game: Game, stage: Stage, open: Upgrade[]): Upgrade[] {
+  const segment = SEGMENTS.find((s) => s.id === stage)!;
+  const index = SEGMENTS.indexOf(segment);
+  const chain = new Set(supplyChain(game, segment.focus(game)));
+  // What the goal upgrade (the final one) costs.
+  const goal = stage === 'final' ? open.find((u) => u.def.final) : undefined;
+  const nearlyFull = (r: Resource) => (goal?.costs.find((c) => c.resource === r)?.amount ?? 0) >= 0.9 * r.max;
+  const injury = game.injuryDef?.res;
+  const costs = (u: Upgrade, id: string) => u.costs.some((c) => c.resource.id === id);
+  const forge = SEGMENTS.findIndex((s) => s.id === 'forge');
+  return open.filter((u) => {
+    if (u.def.final || game.research.includes(u)) return false;
+    if (costs(u, 'tool') && index <= forge) return false;
+    if (costs(u, 'iron') && index < forge) return false;
+    if (u.id === FURNACE && stage === 'forge') return true;
+    if (u.capacity.some((c) => nearlyFull(c.resource))) return true;
+    if (stage === 'clothes' && (!!u.def.lasts || u.def.changes.some((ch) => ch.makes?.some((m) => m.res === injury)))) return true;
+    return u.def.changes.some((ch) => chain.has(game.converter(ch.converter)));
+  });
+}
+
+/**
+ * Hard work (a lot of Injuries per cycle) without enough Clothes: only while the
+ * Injuries are still small, otherwise everything slows down. Before the final
+ * stage no hard work at all while the Injuries are high: they heal first.
+ */
+function hurtsTooMuch(game: Game, c: Converter, stage: Stage): boolean {
+  const hurt = c.makes.find((m) => m.worn !== null);
+  if (!hurt || c.hurtRange(hurt).bare < 1) return false; // light work
+  const injury = game.resource('injury').amount;
+  if (stage === 'clothes' && injury >= CLOTHES_STAGE_INJURY) return true;
+  if (stage !== 'final' && injury >= REST_INJURY) return true;
+  return c.protection() < 0.999 && injury >= 10;
+}
+
 // ------------------------------------------------ the planner
 
 interface Style {
   /** Protects loops, fine-tunes fires, the field, fish and the starter. */
   micro: boolean;
-  /** How many upgrades (besides the final one) it works towards at a time. */
-  focus: number;
   /** Sharpens tools below this condition (%). */
   sharpenBelow: number;
   /**
@@ -140,18 +238,19 @@ interface Style {
 }
 
 /**
- * Works backwards from the upgrades it can buy next: runs only the nodes whose
- * output is still needed (plus their supply chain), tries out nodes that make
- * something it has never seen (that's how new nodes get discovered), keeps
- * itself productive (food, clothes, warmth, washing, medicine, bandages), and
- * twiddles its thumbs to fall asleep when its Stamina is useless.
+ * Works backwards from the goal of the current segment (and the upgrades that
+ * help with it): runs only the nodes whose output is still needed (plus their
+ * supply chain), tries out nodes that make something it has never seen (that's
+ * how new nodes get discovered), keeps itself productive (food, clothes,
+ * warmth, washing, medicine, bandages), writes its dreams down for research
+ * (the next Insight upgrade), and twiddles its thumbs to fall asleep when its
+ * Stamina is useless.
  *
  * With `micro`, it also protects self-sustaining loops (never lets other nodes
  * take Plant below the Forest's minimum), keeps the Soil up with clover, the
  * pond half full, and the Starter just alive.
  */
 function plan(game: Game, style: Style) {
-  buyEverything(game);
   const { micro } = style;
 
   let seen = seenResources.get(game);
@@ -179,19 +278,20 @@ function plan(game: Game, style: Style) {
     }
   }
 
-  // Focus: the final upgrade and the few upgrades closest to affordable (a real
-  // player works towards a couple of things at a time, not all of them at once).
-  // When that leaves Stamina unused (it twiddled its thumbs lately), everything.
+  // Focus: the goal of the current segment (see segments.ts) and the upgrades
+  // that help with it; nothing else is worked for. Research is a track of its
+  // own: the cheapest Insight upgrade is always a target.
   const open = game.upgrades.filter(
     (u) => !u.bought && u.requirementsMet() && !(u.def.unlocks && !SKILLS.includes(u.def.unlocks)),
   );
-  const distance = (u: (typeof open)[number]) =>
-    u.costs.reduce((sum, c) => sum + Math.max(0, c.amount - c.resource.amount) / Math.max(1, c.amount), 0);
-  const finals = open.filter((u) => u.def.final);
-  const others = open.filter((u) => !u.def.final).sort((a, b) => distance(a) - distance(b));
-  if (has(game, TWIDDLE) && game.converter(TWIDDLE).state === 'ok') broadUntil.set(game, game.ticks + 600);
-  const broad = (broadUntil.get(game) ?? 0) > game.ticks;
-  const targets = [...finals, ...(broad ? others : others.slice(0, style.focus))];
+  const stage = stageOf(game);
+  const finals = stage === 'final' ? open.filter((u) => u.def.final) : [];
+  let staged = [...finals, ...stageUpgrades(game, stage, open)];
+  buyFocused(game, staged);
+  staged = staged.filter((u) => !u.bought);
+  const insight = (u: Upgrade) => u.costs.reduce((sum, c) => sum + c.amount, 0);
+  const research = open.filter((u) => !u.bought && game.research.includes(u)).sort((a, b) => insight(a) - insight(b))[0];
+  const targets = [...staged, ...(research ? [research] : [])];
   // Work that needs fires too far apart for one fire: build a second one.
   const ranges = candidates.map(heatLine).filter((h): h is Recipe => !!h);
   const conflict = ranges.some((a) => ranges.some((b) => a.atMost < b.atLeast));
@@ -210,13 +310,17 @@ function plan(game: Game, style: Style) {
   // Staying productive: some of every food, clothes, soap, medicine and
   // bandages, and the nutrition / hygiene bars up.
   for (const [id, amount] of [
-    ['grains', 50], ['vitamins', 50], ['protein', 50], ['hygiene', 60], ['clothes', 10],
-    ['bread', 6], ['fruit', 8], ['soap', 2], ['catch', 2],
+    ['grains', 50], ['vitamins', 50], ['protein', 50], ['calcium', 50], ['hygiene', 60], ['clothes', 10],
+    ['bread', 6], ['fruit', 8], ['soap', 2], ['catch', 2], ['cheese', 2],
   ] as const) {
     raise(res(id), amount);
   }
+  // The goal of the segment.
+  if (stage === 'clothes') raise(res('clothes'), res('clothes').max);
+  if (stage === 'forge') raise(res('tool'), 1);
   if (res('disease').amount > 5) raise(res('medicine'), 2);
-  if (res('injury').amount > 5) raise(res('bandage'), 3);
+  // Bandages only once there are clothes: the fabric protects far more as clothes.
+  if (res('injury').amount > 5 && res('clothes').amount >= 5) raise(res('bandage'), 3);
 
   // Walk the supply chain backwards until nothing changes.
   const useful = new Set<Converter>();
@@ -262,7 +366,8 @@ function plan(game: Game, style: Style) {
         if (n.kind !== 'consume' && n.kind !== 'catalyst') continue;
         if (n.resource.id === 'stamina') continue; // comes from sleeping
         const per = c.inAmount(n) || n.amount;
-        raise(n.resource, Math.max(n.atLeast + per * 10, per * 20));
+        // Leaving: the whole chain full, so it keeps going until the next visit.
+        raise(n.resource, style.leaving ? n.resource.max : Math.max(n.atLeast + per * 10, per * 20));
       }
     }
   }
@@ -270,6 +375,16 @@ function plan(game: Game, style: Style) {
   for (const c of candidates) {
     const h = heatLine(c);
     if (h && (h.heatOk() || !lastWarm.has(c))) lastWarm.set(c, game.ticks);
+  }
+
+  // Micro: what a needed node must have in stock (the 10 seeds of the Field) is
+  // kept from the others (the Garden would sow them).
+  if (micro) {
+    for (const c of useful) {
+      for (const n of c.needs) {
+        if (n.kind === 'catalyst' && !n.guard) protect.set(n.resource, Math.max(protect.get(n.resource) ?? 0, n.minStock));
+      }
+    }
   }
 
   const on = new Set<Converter>(useful);
@@ -307,13 +422,17 @@ function plan(game: Game, style: Style) {
   const eat = (id: string, food: string, bar: string) => {
     const c = node(id);
     if (!c) return;
-    const spare = res(food).amount > (goal.get(res(food)) ?? 0) + 1;
-    if (spare || res(bar).amount < 40) on.add(c);
+    const saving = goal.get(res(food)) ?? 0;
+    const spare = res(food).amount > saving + 1;
+    // Food saved for an upgrade is only eaten when the bar is really low.
+    if (spare || res(bar).amount < (saving > 0 ? 20 : 40)) on.add(c);
     else on.delete(c);
   };
   eat('eat_fruit', 'fruit', 'vitamins');
   eat('eat_bread', 'bread', 'grains');
   eat('eat_fish', 'catch', 'protein');
+  eat('drink_milk', 'milk', 'calcium');
+  eat('eat_cheese', 'cheese', 'calcium');
   const fruit = res('fruit');
   const eatFruit = node('eat_fruit');
   if (eatFruit && micro && res('vitamins').amount > 70 && (want.get(fruit) ?? 0) > fruit.amount && !useful.has(eatFruit)) on.delete(eatFruit);
@@ -323,15 +442,17 @@ function plan(game: Game, style: Style) {
     else on.delete(wash);
   }
   // ---- care: medicine and bandages are only used when they help (the nodes
-  // wait for at least 10 Disease / 8 Injuries by themselves)
+  // wait for some Disease / Injuries by themselves)
   for (const id of ['take_medicine', 'dress_wounds']) {
     const c = node(id);
     if (c) on.add(c);
   }
   const sew = node('sew_clothes');
   if (sew) {
-    if (res('clothes').amount < 10) on.add(sew);
+    if (res('clothes').amount < Math.max(10, want.get(res('clothes')) ?? 0)) on.add(sew);
     else on.delete(sew);
+    // (The Tailor rule would stop it at 8: not while filling the wardrobe.)
+    sew.guards.forEach((_, i) => game.setGuard(sew.id, i, stage !== 'clothes'));
   }
 
   // ---- the field: crops by what's needed; micro keeps the soil up with clover
@@ -429,21 +550,13 @@ function plan(game: Game, style: Style) {
     c.needs.every((n) => {
       const min = protect.get(n.resource);
       if (min === undefined || n.amount <= 0 || isLoopFor(c, n.resource)) return true;
+      // Leaving: a rule (Forester) keeps the loop alive by itself, so it can stay on.
+      if (style.leaving && c.guards.some((g) => g.guard?.enabled && g.resource === n.resource && g.minStock > 0)) return true;
       return n.resource.amount - c.inAmount(n) >= min + 1;
     });
 
-  for (const c of candidates) setRunning(c, on.has(c) && safe(c));
+  for (const c of candidates) setRunning(c, on.has(c) && safe(c) && !hurtsTooMuch(game, c, stage));
 }
-
-export const planner: Bot = {
-  name: 'planner',
-  description: 'Runs what the next upgrades need (and their supply chain), stays healthy, explores. No micromanagement.',
-  act(game) {
-    plan(game, { micro: false, focus: 3, sharpenBelow: 50 });
-    twiddleIfIdle(game);
-    sleepForDreams(game);
-  },
-};
 
 /**
  * Insight comes from dreams: when the journal has nothing to write and Insight
@@ -459,20 +572,21 @@ function sleepForDreams(game: Game) {
 
 export const micro: Bot = {
   name: 'micro',
+  stage: currentStage,
   description: 'Planner that micromanages every tick: keeps loops alive, fires at the right heat, soil up, pond half full, starter just alive.',
   act(game) {
-    plan(game, { micro: true, focus: 3, sharpenBelow: 40 });
+    plan(game, { micro: true, sharpenBelow: 40 });
     twiddleIfIdle(game);
     sleepForDreams(game);
   },
 };
 
-/** How long an occasional player stays when they check in: one minute of game time. */
-const VISIT_SECONDS = 60;
+/** How long an occasional player stays when they check in: 10 seconds of game time. */
+const VISIT_SECONDS = 10;
 
 /**
  * Occasional player: checks in every few minutes (game time) and then plays
- * like the micro bot for a minute (protects loops, sets fires, eats, buys...).
+ * like the micro bot for 10 seconds (protects loops, sets fires, eats, buys...).
  * When leaving, it leaves on whatever fills up what the next upgrades need (not
  * just "enough for now"), and switches Twiddling thumbs on so it can't get
  * stuck awake.
@@ -483,12 +597,13 @@ export function visitor(minutes: number): Bot {
   const stay = VISIT_SECONDS * TICKS_PER_SECOND;
   return {
     name: `visit-${minutes}m`,
+    stage: currentStage,
     description: `Checks in every ${minutes} minutes and plays like the micro bot for ${VISIT_SECONDS} s, Twiddling thumbs on when leaving.`,
     act(game) {
       const t = game.ticks % every;
       if (t >= stay) return;
       const leaving = t === stay - 1;
-      plan(game, { micro: true, focus: 3, sharpenBelow: 70, leaving });
+      plan(game, { micro: true, sharpenBelow: 70, leaving });
       twiddleIfIdle(game);
       sleepForDreams(game);
       if (leaving && has(game, TWIDDLE)) setRunning(game.converter(TWIDDLE), true);
@@ -497,5 +612,5 @@ export function visitor(minutes: number): Bot {
 }
 
 export const BOTS: Record<string, Bot> = Object.fromEntries(
-  [micro, planner, visitor(10), visitor(30), idle].map((b) => [b.name, b]),
+  [micro, visitor(5), visitor(10), visitor(30), idle].map((b) => [b.name, b]),
 );

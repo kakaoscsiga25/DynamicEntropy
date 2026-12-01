@@ -26,6 +26,7 @@
         const r = game.resource(f.res);
         return { resource: r, before: r.fadeRate, after: r.fadeRate * f.factor };
       }),
+      lasts: (u.def.lasts ?? []).map((l) => ({ resource: game.resource(l.res), factor: l.factor })),
       builds: game.converters.filter((c) => c.def.requires === u.id),
       guard: u.def.guard ? { node: game.converter(u.def.guard.converter).name, label: u.def.guard.label } : null,
     };
@@ -38,9 +39,20 @@
     maintenance: 'Tools are <b>sharpened by themselves</b> when they are worn down to 30% (if you can pay).',
   };
 
-  function line(kind: 'need' | 'make', amountBefore: number, amountAfter: number) {
-    const what = kind === 'need' ? 'uses' : 'makes';
+  /** Things you want less of (Injuries, Disease): making less of them, or curing more, is better. */
+  const harmful = (id: string) =>
+    id === game.injuryDef?.res || !!game.healthDef?.parts.some((p) => p.kind === 'inverse' && p.res === id);
+
+  function line(kind: 'need' | 'make', id: string, amountBefore: number, amountAfter: number) {
+    const what = kind === 'need' ? (harmful(id) ? 'cures' : 'uses') : 'makes';
     return `${what} ${num(amountBefore)} → ${num(amountAfter)}`;
+  }
+
+  /** Is the change of a recipe line an improvement? */
+  function improves(kind: 'need' | 'make', id: string, before: number, after: number) {
+    const more = after > before;
+    if (harmful(id)) return kind === 'need' ? more : !more;
+    return kind === 'need' ? !more : more;
   }
 </script>
 
@@ -78,9 +90,13 @@
     {#if view.guard}
       <li>🤖 <b>{view.guard.node}:</b> {view.guard.label} <span class="sub">(can be switched off)</span></li>
     {/if}
-    {#if upgrade.def.home}
-      <li>💪 Home +{upgrade.def.home} Productivity</li>
-    {/if}
+    {#each view.lasts as l}
+      <li>
+        <span class="icon">{l.resource.def.icon}</span>
+        {l.resource.name} wear out ×{num(l.factor)} as fast at work
+        <span class="tag good">▲</span>
+      </li>
+    {/each}
     {#if upgrade.def.tool}
       <li>🔧 Uses a tool: it wears out and needs sharpening</li>
     {/if}
@@ -110,18 +126,30 @@
         </li>
       {/if}
       {#each fx.recipes as r}
-        {@const better = r.kind === 'need' ? r.after.amount < r.before.amount : r.after.amount > r.before.amount}
-        <li>
-          <span class="icon">{r.resource.def.icon}</span>
-          {#if !upgrade.host}<b>{fx.converter.name}:</b>{/if}
-          {r.resource.name} {line(r.kind, r.before.amount, r.after.amount)}
-          {#if r.after.amount !== r.before.amount}
-            <span class="tag" class:good={better} class:worse={!better}>{better ? '▲' : '▼'}</span>
-          {/if}
-          {#if r.after.atLeast !== r.before.atLeast}
-            <span class="sub">(min. stock {num(r.before.atLeast)} → {num(r.after.atLeast)})</span>
-          {/if}
-        </li>
+        {@const better = improves(r.kind, r.resource.id, r.before.amount, r.after.amount)}
+        {@const protectedLine = r.before.worn !== null}
+        {#if r.after.amount !== r.before.amount || r.after.atLeast !== r.before.atLeast}
+          <li>
+            <span class="icon">{r.resource.def.icon}</span>
+            {#if !upgrade.host}<b>{fx.converter.name}:</b>{/if}
+            {r.resource.name} {line(r.kind, r.resource.id, r.before.amount, r.after.amount)}{protectedLine ? ' without clothes' : ''}
+            {#if r.after.amount !== r.before.amount}
+              <span class="tag" class:good={better} class:worse={!better}>{better ? '▲' : '▼'}</span>
+            {/if}
+            {#if r.after.atLeast !== r.before.atLeast && !harmful(r.resource.id)}
+              <span class="sub">(min. stock {num(r.before.atLeast)} → {num(r.after.atLeast)})</span>
+            {/if}
+          </li>
+        {/if}
+        {#if r.before.worn !== null && r.after.worn !== null && r.after.worn !== r.before.worn}
+          {@const wornBetter = r.after.worn < r.before.worn}
+          <li>
+            <span class="icon">{r.resource.def.icon}</span>
+            {#if !upgrade.host}<b>{fx.converter.name}:</b>{/if}
+            {r.resource.name} in clothes {num(r.before.worn)} → {num(r.after.worn)}
+            <span class="tag" class:good={wornBetter} class:worse={!wornBetter}>{wornBetter ? '▲' : '▼'}</span>
+          </li>
+        {/if}
       {/each}
     {/each}
   </ul>

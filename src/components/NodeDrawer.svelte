@@ -2,7 +2,7 @@
   import { game, ui, select, selectResource, toggleConverter, setPace, setThrottle, setTarget, setShares, setGuard, sharpen } from '../ui/session.svelte';
   import { num, stock } from '../ui/format';
   import { PACE_MIN, PACE_STEP, paceEfficiency, paceOutput, wearFactor, AUTO_SHARPEN_AT } from '../game/engine';
-  import { displayLines, type DisplayLine } from '../ui/layout';
+  import { displayLines, protectLines, type DisplayLine } from '../ui/layout';
   import { recipeText } from './RecipeChip.svelte';
   import UpgradeCard from './UpgradeCard.svelte';
   import PartsBar from './PartsBar.svelte';
@@ -63,10 +63,29 @@
       // What multiplies the outputs now.
       factors: [
         ...(c.growth ? [{ name: `${c.growth.shape === 'logistic' ? 'Breeding' : 'Growth'} (${c.growth.resource.name})`, value: c.growthFactor() }] : []),
-        ...(c.needsAwake && game.productivityDef ? [{ name: `Productivity ${Math.round(game.productivity())}%`, value: game.workFactor() }] : []),
+        ...(c.needsAwake && game.healthDef ? [{ name: `Productivity ${Math.round(game.productivity())}%`, value: game.workFactor() }] : []),
         ...(c.wears ? [{ name: `Tool ${Math.ceil(c.condition)}%`, value: wearFactor(c.condition) }] : []),
+        ...(c.def.boost?.output ? [{ name: c.boosted() ? 'Firelight' : 'No firelight', value: c.boostOutput() }] : []),
         ...(c.pace !== 1 ? [{ name: `Pace ${Math.round(c.pace * 100)}%`, value: paceEfficiency(c.pace) }] : []),
       ],
+      // What makes its cycles slower or faster now (besides the pace).
+      speeds: [
+        ...(c.slowedByInjury && game.injuryDef ? [{ name: `Injuries ${Math.round(game.resource(game.injuryDef.res).amount)}`, value: game.injurySpeed() }] : []),
+        ...(c.def.boost?.speed ? [{ name: c.boosted() ? 'By the fire' : 'No fire', value: c.boostSpeed() }] : []),
+      ],
+      boost: c.def.boost ? { ...c.def.boost, on: c.boosted() } : null,
+      protect: (() => {
+        const p = protectLines(c);
+        if (!p) return null;
+        return {
+          gear: p.gear.resource,
+          hurt: p.hurt.resource,
+          wears: c.inAmount(p.gear),
+          lasts: p.gear.resource.useMult,
+          cover: c.protection(),
+          ...c.hurtRange(p.hurt),
+        };
+      })(),
       growth: c.growth
         ? {
             factor: c.growthFactor(),
@@ -178,6 +197,32 @@
     {/if}
   </div>
 
+  {#if view.protect}
+    {@const p = view.protect}
+    <section class="box">
+      <h3>
+        Protection <small>{p.cover >= 0.999 ? 'protected' : p.cover <= 0.001 ? `no ${p.gear.name.toLowerCase()}!` : `partly (${Math.round(p.cover * 100)}%)`}</small>
+      </h3>
+      <p class="pace-text">
+        Hard work hurts. While there are {p.gear.def.icon} {p.gear.name}, it wears out <b>{num(p.wears)}</b> per cycle{p.lasts < 1
+          ? ` (they last longer: ×${num(p.lasts)})`
+          : ''} and makes <b>{p.hurt.def.icon} {num(p.worn)}</b> {p.hurt.name} per cycle; without them <b>{num(p.bare)}</b>.
+        You have {stock(p.gear.amount)} {p.gear.name}.
+      </p>
+    </section>
+  {/if}
+
+  {#if view.boost}
+    {@const b = view.boost}
+    <section class="box">
+      <h3>By the fire <small>{b.on ? '🔥 on now' : 'no fire in range now'}</small></h3>
+      <p class="pace-text">
+        {b.label}: while a fire (any of them) is at {b.heat[0]}–{b.heat[1]}°, {b.speed ? `its cycles run ×${num(b.speed)} as fast` : `it makes ×${num(b.output ?? 1)} as much`}.
+        It works without the fire too.
+      </p>
+    </section>
+  {/if}
+
   {#if view.fire}
     {@const f = view.fire}
     <section class="box">
@@ -204,7 +249,7 @@
         <div class="pace-row">
           <label class="check"><input type="checkbox" checked={f.target !== null} onchange={(e) => setTarget(conv.id, e.currentTarget.checked ? Math.round(f.now) : null)} /> 🌡 Thermostat</label>
           {#if f.target !== null}
-            <input type="range" min="5" max="100" step="1" value={f.target} aria-label="Temperature to keep" oninput={(e) => setTarget(conv.id, Number(e.currentTarget.value))} />
+            <input type="range" min="5" max={f.res.max} step="1" value={f.target} aria-label="Temperature to keep" oninput={(e) => setTarget(conv.id, Number(e.currentTarget.value))} />
             <span class="pace-value">{f.target}°</span>
           {/if}
         </div>
@@ -360,6 +405,14 @@
       <p class="factors">
         Output
         {#each view.factors as f, i}
+          <span class:down={f.value < 0.999} class:up={f.value > 1.001}>{i ? ' · ' : ' '}{f.name} ×{f.value.toFixed(2)}</span>
+        {/each}
+      </p>
+    {/if}
+    {#if view.speeds.length}
+      <p class="factors">
+        Speed
+        {#each view.speeds as f, i}
           <span class:down={f.value < 0.999} class:up={f.value > 1.001}>{i ? ' · ' : ' '}{f.name} ×{f.value.toFixed(2)}</span>
         {/each}
       </p>

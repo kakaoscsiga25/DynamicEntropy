@@ -2,9 +2,10 @@
 // Started as a port of legacy/core/*.py (v1.3.2). v2 added storage, growth,
 // cycles (each node works in its own loop) and pace. v3 adds fading resources,
 // fire temperatures, a Field split between crops, Productivity, tool wear and
-// automatic rules bought with Insight.
+// automatic rules bought with Insight. v4: Health (Productivity follows it),
+// Injuries slow manual work, Clothes protect, fires can speed nodes up.
 
-import type { ChangeDef, ConverterDef, GameData, ProductivityDef, RecipeDef, ResourceDef, Skill, UpgradeDef } from './defs.ts';
+import type { ChangeDef, ConverterDef, GameData, HealthDef, InjuryDef, RecipeDef, ResourceDef, Skill, UpgradeDef } from './defs.ts';
 import { DATA } from './content/index.ts';
 
 /** The game clock: everything advances once per tick. */
@@ -86,6 +87,8 @@ export class Resource {
   max: number;
   /** Fading speed multiplier (preservation buildings lower it). */
   fadeMult = 1;
+  /** Protective gear lasts longer (Sturdy clothes): nodes wear this share of it. */
+  useMult = 1;
   /** Produced during the current tick; added at the end of the tick (see flush). */
   pending = 0;
   /** Net change during the last tick. */
@@ -161,6 +164,10 @@ export class Recipe {
   guard: Guard | null = null;
   /** atLeast / atMost are shares of the storage limit. */
   ofMax = false;
+  /** Needs: worn for protection (see RecipeDef.protects). */
+  protects = false;
+  /** Makes: the amount when fully protected, or null (see RecipeDef.worn). */
+  worn: number | null = null;
 
   constructor(resource: Resource, amount = 0, atLeast = 0, atMost = Infinity, byproduct = false, optional = false, yields: Recipe['yields'] = null) {
     this.resource = resource;
@@ -178,6 +185,8 @@ export class Recipe {
     r.heat = this.heat;
     r.guard = this.guard ? { ...this.guard } : null;
     r.ofMax = this.ofMax;
+    r.protects = this.protects;
+    r.worn = this.worn;
     return r;
   }
 
@@ -322,7 +331,7 @@ export class Converter {
 
   /** What a need line uses per cycle with the current settings. */
   inAmount(r: Recipe): number {
-    return r.amount * this.lineScale(r);
+    return r.amount * this.lineScale(r) * (r.protects ? r.resource.useMult : 1);
   }
 
   /** The minimum stock of the growth resource (this node's atLeast for it). */
@@ -372,24 +381,80 @@ export class Converter {
     return (this.needsAwake ? this.game.workFactor() : 1) * (this.wears ? wearFactor(this.condition) : 1);
   }
 
+  /** Is a fire in this node's boost range now? */
+  boosted(): boolean {
+    const b = this.def.boost;
+    return !!b && this.game.fires.some((f) => f.amount >= b.heat[0] - EPS && f.amount <= b.heat[1] + EPS);
+  }
+
+  /** Output multiplier of the boost right now (1 without a fire in range). */
+  boostOutput(): number {
+    return this.boosted() ? (this.def.boost?.output ?? 1) : 1;
+  }
+
+  /** Speed multiplier of the boost right now (1 without a fire in range). */
+  boostSpeed(): number {
+    return this.boosted() ? (this.def.boost?.speed ?? 1) : 1;
+  }
+
+  /** Manual work that Injuries slow down: uses Stamina and makes something (not Twiddling thumbs). */
+  get slowedByInjury(): boolean {
+    return this.needsAwake && this.makes.length > 0;
+  }
+
+  /** How fast its cycles run now, besides the pace: Injuries slow manual work, a fire can speed it up. */
+  speed(): number {
+    return (this.slowedByInjury ? this.game.injurySpeed() : 1) * this.boostSpeed();
+  }
+
   /** Everything that multiplies the main outputs right now, except pace. */
   outputFactor(): number {
-    return this.growthFactor() * this.workFactor();
+    return this.growthFactor() * this.workFactor() * this.boostOutput();
+  }
+
+  /**
+   * Share of the protective gear (Clothes) it can wear now, or would get if a
+   * cycle started now: 1 = all it asks for, 0 = none. With several protective
+   * lines, the scarcest one counts. 0 if it has none.
+   */
+  protection(took?: number[]): number {
+    let share = Infinity;
+    this.needs.forEach((r, i) => {
+      if (!r.protects) return;
+      const want = this.inAmount(r);
+      const got = took ? took[i] : this.optionalTake(r);
+      share = Math.min(share, want > EPS ? got / want : 1);
+    });
+    return share === Infinity ? 0 : Math.max(0, Math.min(1, share));
+  }
+
+  /** A protected output (Injuries): between its full amount and its `worn` amount by the protection. */
+  private protectedAmount(r: Recipe, protection: number): number {
+    const full = r.amount * this.lineScale(r);
+    const worn = Math.max(0, Math.min(r.worn ?? r.amount, r.amount)) * this.lineScale(r);
+    return full - (full - worn) * protection;
+  }
+
+  /** A protected output without protection and with full protection (per cycle). */
+  hurtRange(r: Recipe): { bare: number; worn: number } {
+    return { bare: this.protectedAmount(r, 0), worn: this.protectedAmount(r, 1) };
   }
 
   /**
    * How much of this output line a cycle makes (now, at the set pace).
    * Growth, Productivity, wear and pace change the main outputs only, not byproducts.
+   * Protected lines (Injuries) depend on the Clothes there are now.
    */
   output(r: Recipe, pace = this.pace): number {
+    if (r.worn !== null) return this.protectedAmount(r, this.protection());
     const base = r.amount * this.lineScale(r);
     if (r.byproduct) return base;
     return base * this.outputFactor() * paceEfficiency(pace);
   }
 
-  /** Seconds one cycle takes at a pace. */
+  /** Seconds one cycle takes at a pace (and at the current speed: Injuries, fire). */
   cycleSeconds(pace = this.pace): number {
-    return this.cycleTicks / pace / TICKS_PER_SECOND;
+    return this.cycleTicks / (pace * this.speed()) / TICKS_PER_SECOND;
   }
 
   /** Can the player change the pace of this node? (Fireplaces have a fuel setting instead.) */
@@ -535,7 +600,7 @@ export class Converter {
           return;
         }
         this.state = 'ok';
-        const perTick = cycle.pace / this.cycleTicks; // share of the cycle done per tick
+        const perTick = (cycle.pace * this.speed()) / this.cycleTicks; // share of the cycle done per tick
         const step = Math.min(1 - cycle.progress, time * perTick);
         cycle.progress += step;
         time -= step / perTick;
@@ -562,8 +627,11 @@ export class Converter {
     }
     // Outputs are fixed now, measured before this cycle's inputs are taken.
     const factor = this.outputFactor();
-    const out = this.makes.map((r) => r.amount * this.lineScale(r) * (r.byproduct ? 1 : factor));
     const took = this.needs.map((r) => (r.heat || r.amount <= 0 ? 0 : r.optional ? this.optionalTake(r) : this.inAmount(r)));
+    const protection = this.protection(took);
+    const out = this.makes.map((r) =>
+      r.worn !== null ? this.protectedAmount(r, protection) : r.amount * this.lineScale(r) * (r.byproduct ? 1 : factor),
+    );
     const extra: Record<string, number> = {};
     this.needs.forEach((r, i) => {
       if (took[i] <= 0) return;
@@ -613,8 +681,8 @@ export interface Cost {
 export interface RecipeEffect {
   kind: 'need' | 'make';
   resource: Resource;
-  before: { amount: number; atLeast: number };
-  after: { amount: number; atLeast: number };
+  before: { amount: number; atLeast: number; worn: number | null };
+  after: { amount: number; atLeast: number; worn: number | null };
 }
 
 export interface CapacityEffect {
@@ -652,6 +720,7 @@ function applyRecipes(mode: 'by' | 'to', current: Recipe[], changes: Recipe[]): 
       } else {
         r.amount += ch.amount;
         r.atLeast += ch.atLeast;
+        if (ch.worn !== null) r.worn = Math.max(0, (r.worn ?? r.amount) + ch.worn);
         // Keep atMost unless the delta sets one.
         if (ch.atMost !== Infinity) r.atMost = ch.atMost;
         if (r.amount < 0) r.amount = 0;
@@ -726,6 +795,7 @@ export class Upgrade {
       c.resource.max += c.amount;
     }
     for (const f of this.def.fade ?? []) this.game.resource(f.res).fadeMult *= f.factor;
+    for (const l of this.def.lasts ?? []) this.game.resource(l.res).useMult *= l.factor;
     const g = this.def.guard;
     if (g) {
       const r = new Recipe(this.game.resource(g.res), 0, g.atLeast ?? 0, g.atMost ?? Infinity);
@@ -752,12 +822,12 @@ export class Upgrade {
         applyRecipes(ch.mode, after, changes);
         current.forEach((r, i) => {
           const a = after[i];
-          if (a.amount !== r.amount || a.atLeast !== r.atLeast) {
+          if (a.amount !== r.amount || a.atLeast !== r.atLeast || a.worn !== r.worn) {
             result.recipes.push({
               kind,
               resource: r.resource,
-              before: { amount: r.amount, atLeast: r.atLeast },
-              after: { amount: a.amount, atLeast: a.atLeast },
+              before: { amount: r.amount, atLeast: r.atLeast, worn: r.worn },
+              after: { amount: a.amount, atLeast: a.atLeast, worn: a.worn },
             });
           }
         });
@@ -772,15 +842,31 @@ export class Upgrade {
   }
 }
 
-// ---------------------------------------------------------------- Productivity
+// ---------------------------------------------------------------- Health
 
-export interface ProductivityPart {
+export interface HealthPart {
   name: string;
-  /** Points it gives now (negative for a penalty). */
+  resource: Resource;
+  /** Points it gives now. */
   points: number;
-  /** Points it can give at most (a penalty: can take away at most). */
+  /** Points it can give at most. */
   max: number;
-  penalty: boolean;
+  /** Full points with none of it (Disease). */
+  inverse: boolean;
+}
+
+/** A value on straight lines between points ([[x, y], ...], sorted by x; flat outside them). */
+function piecewise(points: [number, number][], x: number): number {
+  if (points.length === 0) return 1;
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [x1, y1] = points[i];
+    if (x <= x1) {
+      const [x0, y0] = points[i - 1];
+      return y0 + ((y1 - y0) * (x - x0)) / Math.max(EPS, x1 - x0);
+    }
+  }
+  return points[points.length - 1][1];
 }
 
 // ---------------------------------------------------------------- Game
@@ -794,6 +880,8 @@ export class Game {
   readonly buildings: Upgrade[];
   /** Upgrades shown in the Research panel (paid with Insight). */
   readonly research: Upgrade[];
+  /** Upgrades shown in the Storage panel (more room for resources). */
+  readonly storage: Upgrade[];
   /** Fire temperatures. */
   readonly fires: Resource[];
   /** Converters the player has seen (once discovered, they stay visible). */
@@ -801,7 +889,8 @@ export class Game {
   /** Bought upgrade ids, in buying order (saved, replayed on load). */
   readonly boughtOrder: string[] = [];
   ticks = 0;
-  readonly productivityDef: ProductivityDef | null;
+  readonly healthDef: HealthDef | null;
+  readonly injuryDef: InjuryDef | null;
   /** What tells whether you're asleep (see asleep()). */
   private readonly dreamResources: Resource[];
   private readonly dreamNodes: Converter[];
@@ -815,7 +904,8 @@ export class Game {
     this.resources = data.resources.map((d) => new Resource(d));
     for (const r of this.resources) this.resourceMap.set(r.id, r);
     this.fires = this.resources.filter((r) => r.def.heat);
-    this.productivityDef = data.productivity ?? null;
+    this.healthDef = data.health ?? null;
+    this.injuryDef = data.injury ?? null;
 
     this.converters = data.converters.map((d) => {
       const c = new Converter(d, this);
@@ -832,9 +922,10 @@ export class Game {
       u.requires = (u.def.requires ?? []).map((id) => this.upgrade(id));
       u.host?.upgrades.push(u);
     }
-    const researchSections = new Set(data.sections.filter((s) => s.panel === 'research').map((s) => s.id));
-    this.buildings = this.upgrades.filter((u) => u.def.section && !researchSections.has(u.def.section));
-    this.research = this.upgrades.filter((u) => u.def.section && researchSections.has(u.def.section));
+    const panelOf = (u: Upgrade) => data.sections.find((s) => s.id === u.def.section)?.panel ?? 'build';
+    this.buildings = this.upgrades.filter((u) => u.def.section && panelOf(u) === 'build');
+    this.research = this.upgrades.filter((u) => u.def.section && panelOf(u) === 'research');
+    this.storage = this.upgrades.filter((u) => u.def.section && panelOf(u) === 'storage');
     this.dreamResources = this.resources.filter((r) => r.def.dream);
     this.dreamNodes = this.converters.filter((c) => c.dreams);
 
@@ -870,6 +961,8 @@ export class Game {
       !!def.byproduct, !!def.optional, yields,
     );
     r.ofMax = !!def.ofMax;
+    r.protects = !!def.protects;
+    r.worn = def.worn ?? null;
     return r;
   }
 
@@ -881,7 +974,7 @@ export class Game {
     for (const c of this.converters) c.update();
     this.fadeAndRegen();
     for (const r of this.resources) r.flush();
-    this.updateProductivity();
+    this.updateHealth();
     this.resources.forEach((r, i) => {
       r.lastDelta = r.amount - before[i];
       // At the storage limit the surplus is lost: show the real change then.
@@ -926,37 +1019,26 @@ export class Game {
     return this.dreamResources.some((r) => r.amount > 0) || this.dreamNodes.some((c) => c.state === 'ok');
   }
 
+  /** Where Health comes from now: every part with its points. */
+  healthParts(): HealthPart[] {
+    const h = this.healthDef;
+    if (!h) return [];
+    return h.parts.map((p) => {
+      const resource = this.resource(p.res);
+      const share = Math.max(0, Math.min(1, resource.amount / p.full));
+      return { name: p.name, resource, points: p.points * (p.kind === 'inverse' ? 1 - share : share), max: p.points, inverse: p.kind === 'inverse' };
+    });
+  }
+
+  /** Health right now: the sum of its parts, 0..100 (100 if the game has none). */
+  health(): number {
+    if (!this.healthDef) return 100;
+    return Math.max(0, Math.min(100, this.healthParts().reduce((sum, p) => sum + p.points, 0)));
+  }
+
   /** Current Productivity, 1..100 (100 if the game has none). */
   productivity(): number {
-    return this.productivityDef ? this.resource(this.productivityDef.res).amount : 100;
-  }
-
-  /** Where Productivity comes from now: every source with its points (penalties negative). */
-  productivityParts(): ProductivityPart[] {
-    const p = this.productivityDef;
-    if (!p) return [];
-    const warmest = Math.max(0, ...this.fires.map((r) => r.amount));
-    const home = this.upgrades.reduce((sum, u) => sum + (u.bought ? (u.def.home ?? 0) : 0), 0);
-    const clamp = (x: number) => Math.max(0, Math.min(1, x));
-    return [
-      { name: 'Base', points: p.base, max: p.base, penalty: false },
-      ...p.sources.map((s) => {
-        if (s.kind === 'penalty') {
-          const lost = s.points * clamp(this.resource(s.res).amount / s.full);
-          return { name: s.name, points: lost > 0 ? -lost : 0, max: s.points, penalty: true };
-        }
-        let share = 0;
-        if (s.kind === 'stock') share = this.resource(s.res).amount / s.full;
-        else if (s.kind === 'heat') share = warmest / s.full;
-        else share = home / s.points;
-        return { name: s.name, points: s.points * clamp(share), max: s.points, penalty: false };
-      }),
-    ];
-  }
-
-  /** Where Productivity is heading: the sum of its sources (can be above 100 or below the minimum). */
-  productivityTarget(): number {
-    return this.productivityParts().reduce((sum, p) => sum + p.points, 0);
+    return this.healthDef ? this.resource(this.healthDef.productivity.res).amount : 100;
   }
 
   /** Output of manual work (nodes that use Stamina) at the current Productivity: 0.01..1. */
@@ -964,14 +1046,22 @@ export class Game {
     return this.productivity() / 100;
   }
 
-  /** Productivity follows its target slowly, within min..100. */
-  private updateProductivity(): void {
-    const p = this.productivityDef;
-    if (!p) return;
-    const r = this.resource(p.res);
-    const target = Math.max(p.min, Math.min(r.max, this.productivityTarget()));
-    r.amount += (target - r.amount) * (1 - Math.exp(-p.rate / TICKS_PER_SECOND));
-    r.amount = Math.max(p.min, Math.min(r.max, r.amount));
+  /** Cycle speed of manual work at the current Injuries: 1 = not slowed. */
+  injurySpeed(): number {
+    const d = this.injuryDef;
+    if (!d) return 1;
+    return Math.max(0.01, piecewise(d.speed, this.resource(d.res).amount));
+  }
+
+  /** Health is the sum of its parts; Productivity follows it slowly (within min..100). */
+  private updateHealth(): void {
+    const h = this.healthDef;
+    if (!h) return;
+    const health = this.resource(h.res);
+    health.amount = this.health();
+    const p = this.resource(h.productivity.res);
+    p.amount += (health.amount - p.amount) * (1 - Math.exp(-h.productivity.rate / TICKS_PER_SECOND));
+    p.amount = Math.max(h.productivity.min, Math.min(p.max, p.amount));
   }
 
   // ------------------------------------------------ skills
@@ -1019,7 +1109,8 @@ export class Game {
   setTarget(id: string, target: number | null): boolean {
     const c = this.converter(id);
     if (!this.has('thermostat') || !this.fireOf(c)) return false;
-    c.target = target === null || !Number.isFinite(target) ? null : Math.max(0, Math.min(100, Math.round(target)));
+    const max = this.fireOf(c)!.resource.max;
+    c.target = target === null || !Number.isFinite(target) ? null : Math.max(0, Math.min(max, Math.round(target)));
     return true;
   }
 
@@ -1103,7 +1194,9 @@ export class Game {
 
   /** A resource is shown once a discovered node makes it (or it rots out of one that's shown). */
   isResourceVisible(r: Resource): boolean {
-    if (this.productivityDef && r.id === this.productivityDef.res) return true;
+    const h = this.healthDef;
+    // Health, Productivity and everything Health is made of: from the start.
+    if (h && (r.id === h.res || r.id === h.productivity.res || h.parts.some((p) => p.res === r.id))) return true;
     const madeBy = (c: Converter) =>
       c.makes.some((m) => m.resource === r) || c.needs.some((n) => n.yields?.resource === r);
     if (this.converters.some((c) => this.discovered.has(c.id) && madeBy(c))) return true;

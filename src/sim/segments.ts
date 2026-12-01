@@ -56,7 +56,8 @@ export const SEGMENTS: Segment[] = [
 /**
  * The nodes that make these resources, and the nodes that make what those use,
  * and so on: every node that makes a resource as its main output (or, if none
- * does, as a side product), and every fire for a temperature. Stamina and dreams
+ * does, as a side product), every fire for a temperature, and what keeps a
+ * "no more than" condition (the pump that keeps the mine dry). Stamina and dreams
  * come from sleeping: not followed. Optional inputs (fertilizer, clothes) aren't
  * needed: not followed either. Nodes not built yet are left out.
  */
@@ -78,6 +79,14 @@ export function supplyChain(game: Game, ids: string[]): Converter[] {
       for (const n of c.needs) {
         if (n.heat) todo.push(...n.heat.map((f) => f.id));
         else if (!n.optional && (n.kind === 'consume' || n.kind === 'catalyst')) todo.push(n.resource.id);
+        else if (n.kind === 'condition' && !n.resource.def.awake && !n.resource.def.dream) {
+          // "Only while there's at most this much" (the mine floods): the nodes that take it away (the pump).
+          for (const d of game.converters) {
+            if (d.locked || nodes.has(d) || !d.needs.some((m) => m.resource === n.resource && m.kind === 'consume')) continue;
+            nodes.add(d);
+            for (const m of d.needs) if (!m.optional && m.kind === 'consume') todo.push(m.resource.id);
+          }
+        }
       }
     }
   }

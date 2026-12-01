@@ -24,6 +24,19 @@ const gloves = (id: string, name: string, costs: NodeUpgradeDef['costs'], clothe
   change: { mode: 'by', needs: [{ res: 'clothes', amount: clothes }], makes: [{ res: 'injury', worn: -worn }] },
 });
 
+/**
+ * Pump upgrades, one after the other: each doubles how much the pump takes out
+ * per cycle (1 → 2 → 4 → 8 → 16). [id, name, wood, clay]
+ */
+function pumpSteps(steps: [string, string, number, number][]): NodeUpgradeDef[] {
+  return steps.map(([id, name, wood, clay], i) => ({
+    id, name, text: `Pumps twice as much: ${2 ** (i + 1)} mine water per cycle.`,
+    costs: [{ res: 'wood', amount: wood }, { res: 'clay', amount: clay }],
+    requires: i > 0 ? [steps[i - 1][0]] : undefined,
+    change: { mode: 'by', needs: [{ res: 'mine_water', amount: 2 ** i }], makes: [{ res: 'water', amount: 2 ** i }] },
+  }));
+}
+
 export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   wake_up: [
     {
@@ -372,10 +385,18 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   ],
   pump: [
     {
-      id: 'water_wheel', name: 'Water wheel', text: 'Pumps without you.',
+      id: 'water_wheel', name: 'Water wheel', text: 'Pumps without you (at night too).',
       costs: [{ res: 'wood', amount: 30 }, { res: 'iron', amount: 2 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -1 }] },
     },
+    // The deeper the mine, the more water: every step pumps twice as much, for about 2.5 times the cost.
+    // (Wood and clay, not iron: a flooded mine can't give the iron for its own pump.)
+    ...pumpSteps([
+      ['clay_pipes', 'Clay pipes', 12, 10],
+      ['bigger_pump', 'Bigger pump', 30, 25],
+      ['double_pump', 'Double pump', 75, 60],
+      ['pump_house', 'Pump house', 180, 150],
+    ]),
   ],
   iron_smelter: [
     {

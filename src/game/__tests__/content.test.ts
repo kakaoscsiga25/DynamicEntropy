@@ -97,6 +97,28 @@ describe('content', () => {
     expect(heat.resource.max).toBe(300);
   });
 
+  test('every pump step pumps twice as much as the one before, for 2–4 times the cost', () => {
+    const g = new Game();
+    const water = g.converter('pump').needs.find((n) => n.resource.id === 'mine_water')!;
+    const steps = g.converter('pump').upgrades.filter((u) => u.def.text?.startsWith('Pumps twice'));
+    expect(steps.length).toBeGreaterThanOrEqual(3);
+    let prev = steps[0];
+    for (const [i, u] of steps.entries()) {
+      const before = water.amount;
+      expect(u.requires.map((r) => r.id), u.id).toEqual(i ? [prev.id] : []);
+      u.apply();
+      expect(water.amount, u.id).toBe(before * 2);
+      if (i) {
+        for (const c of u.costs) {
+          const ratio = c.amount / prev.costs.find((p) => p.resource === c.resource)!.amount;
+          expect(ratio, `${u.id} ${c.resource.id}`).toBeGreaterThanOrEqual(2);
+          expect(ratio, `${u.id} ${c.resource.id}`).toBeLessThanOrEqual(4);
+        }
+      }
+      prev = u;
+    }
+  });
+
   test('every cost fits in storage (with all storage built)', () => {
     const max = new Map(game.resources.map((r) => [r.id, r.max]));
     for (const u of game.upgrades) for (const c of u.capacity) max.set(c.resource.id, max.get(c.resource.id)! + c.amount);

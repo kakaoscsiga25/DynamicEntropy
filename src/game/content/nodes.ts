@@ -91,11 +91,13 @@ export const NODES: ConverterDef[] = [
     makes: [{ res: 'disease', amount: 0.06 }],
   },
   {
-    // The deeper the mine, the more water seeps in.
+    // The deeper the mine, the more water seeps in: 0.05 a second for every
+    // meter (0.5 at 10 m, 2 at 40 m, 5 at 100 m), at night too. Every two times
+    // as deep needs a pump twice as big.
     id: 'seepage', name: 'Seepage', region: 'forge', x: 1990, y: 990, nature: true,
-    growth: { res: 'depth', perUnit: 0.05, maxFactor: 6 },
+    growth: { res: 'depth', perUnit: 1, maxFactor: 100 },
     needs: [{ res: 'depth', amount: 0, atLeast: 1 }],
-    makes: [{ res: 'mine_water', amount: 0.02 }],
+    makes: [{ res: 'mine_water', amount: 0.05 }],
   },
 
   // ======================================================== Fire & Clay: fires first
@@ -543,12 +545,13 @@ export const NODES: ConverterDef[] = [
   // ======================================================== Forge
   {
     // Pumped-out mine water is good water.
+    // (It never waits for room in the water storage: the mine must stay dry.)
     id: 'pump', name: 'Pump', region: 'forge', x: 1690, y: 900,
     needs: [
       { res: 'mine_water', amount: 1 },
       { res: 'stamina', amount: 1 },
     ],
-    makes: [{ res: 'water', amount: 1 }],
+    makes: [{ res: 'water', amount: 1, byproduct: true }],
   },
   {
     // Digs deeper as it goes: more ore down there (×3 at 100 m), but more water
@@ -564,7 +567,7 @@ export const NODES: ConverterDef[] = [
     ],
     makes: [
       { res: 'iron_ore', amount: 0.3 },
-      { res: 'depth', amount: 0.05, byproduct: true },
+      { res: 'depth', amount: 0.1, byproduct: true },
       IRON_MINE.make,
     ],
   },

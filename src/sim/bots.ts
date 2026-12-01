@@ -286,12 +286,17 @@ function plan(game: Game, style: Style) {
   );
   const stage = stageOf(game);
   const finals = stage === 'final' ? open.filter((u) => u.def.final) : [];
-  let staged = [...finals, ...stageUpgrades(game, stage, open)];
+  // Research: first what the bot uses (the Forester rule lets it leave the wood
+  // cutter on, the thermostat and maintenance look after fires and tools), then
+  // the cheapest. It's bought as soon as there's the Insight.
+  const insight = (u: Upgrade) => u.costs.reduce((sum, c) => sum + c.amount, 0);
+  const firstResearch = ['forester', 'thermostat', 'maintenance'];
+  const rank = (u: Upgrade) => (firstResearch.includes(u.id) ? firstResearch.indexOf(u.id) - 100 : insight(u));
+  const research = open.filter((u) => game.research.includes(u)).sort((a, b) => rank(a) - rank(b))[0];
+  let staged = [...finals, ...stageUpgrades(game, stage, open), ...(research ? [research] : [])];
   buyFocused(game, staged);
   staged = staged.filter((u) => !u.bought);
-  const insight = (u: Upgrade) => u.costs.reduce((sum, c) => sum + c.amount, 0);
-  const research = open.filter((u) => !u.bought && game.research.includes(u)).sort((a, b) => insight(a) - insight(b))[0];
-  const targets = [...staged, ...(research ? [research] : [])];
+  const targets = staged;
   // Work that needs fires too far apart for one fire: build a second one.
   const ranges = candidates.map(heatLine).filter((h): h is Recipe => !!h);
   const conflict = ranges.some((a) => ranges.some((b) => a.atMost < b.atLeast));

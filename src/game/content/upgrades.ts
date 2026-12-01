@@ -158,7 +158,7 @@ export const SECTIONS: (SectionDef & { upgrades: SectionUpgrade[] })[] = [
       {
         id: 'tailor', name: 'Tailor', text: 'Clothes are only sewn when they run low.',
         costs: [{ res: 'insight', amount: 6 }], changes: [],
-        guard: { converter: 'sew_clothes', res: 'clothes', atMost: 8, label: 'Only while Clothes ≤ 8' },
+        guard: { converter: 'sew_clothes', res: 'clothes', atMost: 80, label: 'Only while Clothes ≤ 80' },
       },
       {
         id: 'rationing', name: 'Rationing', text: 'Bread is only eaten when you need the grains: more is left for building.',

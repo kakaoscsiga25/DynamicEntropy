@@ -86,7 +86,8 @@
       {:else if kind === 'condition'}
         <span class="op">{recipe.atMost === 0 ? '=' : '≤'}</span>{limitText(recipe, recipe.atMost)}
       {:else if kind === 'heat'}
-        {num(recipe.atLeast)}–{num(recipe.atMost)}<span class="op">°</span>
+        <!-- (No ° here: "200–300" only just fits; the fire icon and the tooltip say it's a temperature.) -->
+        <span class="range">{num(recipe.atLeast)}–{num(recipe.atMost)}</span>
       {:else if kind === 'optional'}
         <span class="op">≤</span>{num(value ?? recipe.amount)}
       {:else if value !== undefined}
@@ -161,6 +162,10 @@
   .heat {
     background: transparent;
     border-style: dashed;
+  }
+  .range {
+    font-size: 11px;
+    letter-spacing: -0.02em;
   }
   .bad {
     border-color: var(--bad);

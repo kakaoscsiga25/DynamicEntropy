@@ -1,6 +1,6 @@
 <script lang="ts">
   import { game, ui, select, selectResource, toggleConverter, setPace, setThrottle, setTarget, setShares, setGuard, sharpen } from '../ui/session.svelte';
-  import { num, stock } from '../ui/format';
+  import { fine, num, stock } from '../ui/format';
   import { PACE_MIN, PACE_STEP, paceEfficiency, paceOutput, wearFactor, AUTO_SHARPEN_AT } from '../game/engine';
   import { displayLines, protectLines, type DisplayLine } from '../ui/layout';
   import { recipeText } from './RecipeChip.svelte';
@@ -204,7 +204,7 @@
         Protection <small>{p.cover >= 0.999 ? 'protected' : p.cover <= 0.001 ? `no ${p.gear.name.toLowerCase()}!` : `partly (${Math.round(p.cover * 100)}%)`}</small>
       </h3>
       <p class="pace-text">
-        Hard work hurts. While there are {p.gear.def.icon} {p.gear.name}, it wears out <b>{num(p.wears)}</b> per cycle{p.lasts < 1
+        Hard work hurts. While there are {p.gear.def.icon} {p.gear.name}, it wears out <b>{fine(p.wears)}</b> per cycle{p.lasts < 1
           ? ` (they last longer: ×${num(p.lasts)})`
           : ''} and makes <b>{p.hurt.def.icon} {num(p.worn)}</b> {p.hurt.name} per cycle; without them <b>{num(p.bare)}</b>.
         You have {stock(p.gear.amount)} {p.gear.name}.

@@ -151,7 +151,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
   ],
   wood_cutting: [
-    gloves('work_gloves', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.02, 0.6),
+    gloves('work_gloves', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.2, 0.6),
     {
       id: 'advanced_handle', name: 'Long handle', text: 'Less effort, and the axe slips less.',
       costs: [{ res: 'wood', amount: 10 }],
@@ -217,7 +217,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
   ],
   dig_clay: [
-    gloves('work_gloves_clay', 'Work gloves', [{ res: 'fabric', amount: 5 }], 0.015, 0.25),
+    gloves('work_gloves_clay', 'Work gloves', [{ res: 'fabric', amount: 5 }], 0.15, 0.25),
     {
       id: 'wooden_spade', name: 'Wooden spade',
       costs: [{ res: 'wood', amount: 8 }],
@@ -231,7 +231,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
   ],
   quarry: [
-    gloves('work_gloves_quarry', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.02, 0.55),
+    gloves('work_gloves_quarry', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.2, 0.55),
     {
       id: 'wedges', name: 'Wooden wedges', text: 'Split the rock along its cracks.',
       costs: [{ res: 'wood', amount: 10 }],
@@ -296,7 +296,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
   ],
   baking: [
-    gloves('oven_mitts', 'Oven mitts', [{ res: 'fabric', amount: 4 }], 0.005, 0.08),
+    gloves('oven_mitts', 'Oven mitts', [{ res: 'fabric', amount: 4 }], 0.1, 0.08),
     {
       id: 'bread_oven', name: 'Bread oven',
       costs: [{ res: 'clay', amount: 15 }, { res: 'brick', amount: 10 }],
@@ -366,7 +366,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
 
   // ------------------------------------------------ Forge
   iron_mine: [
-    gloves('work_gloves_mine', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.02, 0.4),
+    gloves('work_gloves_mine', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.2, 0.4),
     {
       id: 'use_pickaxe', name: 'Use pickaxe', tool: true,
       costs: [{ res: 'tool', amount: 1 }],
@@ -406,7 +406,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
   ],
   tool_maker: [
-    gloves('smiths_gloves', "Smith's gloves", [{ res: 'wool', amount: 6 }, { res: 'fabric', amount: 4 }], 0.015, 0.6),
+    gloves('smiths_gloves', "Smith's gloves", [{ res: 'wool', amount: 6 }, { res: 'fabric', amount: 4 }], 0.15, 0.6),
     {
       id: 'anvil', name: 'Anvil',
       costs: [{ res: 'iron', amount: 5 }],

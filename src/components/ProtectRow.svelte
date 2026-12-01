@@ -5,7 +5,7 @@
   import type { Converter } from '../game/engine';
   import { ui, selectResource } from '../ui/session.svelte';
   import { protectLines } from '../ui/layout';
-  import { num } from '../ui/format';
+  import { fine, num } from '../ui/format';
 
   let { conv }: { conv: Converter } = $props();
 
@@ -26,7 +26,7 @@
   });
 
   const title = $derived(
-    `Hard work hurts. In ${view.gear.name} (${num(view.wears)} worn out per cycle) it makes ${num(view.worn)} ${view.hurt.name} per cycle, ` +
+    `Hard work hurts. In ${view.gear.name} (${fine(view.wears)} worn out per cycle) it makes ${num(view.worn)} ${view.hurt.name} per cycle, ` +
       `without them ${num(view.bare)}. ` +
       (view.cover >= 0.999 ? 'Now: protected.' : view.cover <= 0.001 ? `Now: no ${view.gear.name}!` : `Now: only partly protected (${Math.round(view.cover * 100)}%).`),
   );
@@ -50,7 +50,7 @@
     onpointerleave={() => ui.hoverResource === view.gear.id && (ui.hoverResource = null)}
   >
     <span class="icon">{view.gear.def.icon}</span>
-    <span class="val"><span class="op">≤</span>{num(view.wears)}</span>
+    <span class="val"><span class="op">≤</span>{fine(view.wears)}</span>
   </span>
   <span class="arrow">→</span>
   <!-- svelte-ignore a11y_click_events_have_key_events -->

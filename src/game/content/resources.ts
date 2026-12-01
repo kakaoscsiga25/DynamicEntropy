@@ -19,7 +19,7 @@ export const RESOURCES: ResourceDef[] = [
   { id: 'protein', name: 'Protein', start: 60, max: 100, icon: '🍗', color: '#d98c6a', group: 'Body', fade: { rate: 0.002 } },
   { id: 'calcium', name: 'Calcium', start: 60, max: 100, icon: '🦴', color: '#efe6cf', group: 'Body', fade: { rate: 0.002 } },
   // Clothes don't wear out by themselves: hard work wears them (they protect you from Injuries).
-  { id: 'clothes', name: 'Clothes', start: 6, max: 20, icon: '👕', color: '#7fa7e8', group: 'Body', hub: true },
+  { id: 'clothes', name: 'Clothes', start: 60, max: 200, icon: '👕', color: '#7fa7e8', group: 'Body', hub: true },
   // Low Hygiene and cold nights make you sick (see the Care island).
   { id: 'hygiene', name: 'Hygiene', start: 60, max: 100, icon: '✨', color: '#9fe7ff', group: 'Body', fade: { rate: 0.006 } },
   // Disease goes away only slowly by itself: medicine cures it fast.
@@ -115,7 +115,7 @@ export const HEALTH: HealthDef = {
     { kind: 'stock', name: 'Vitamins', res: 'vitamins', points: 15, full: 50 },
     { kind: 'stock', name: 'Protein', res: 'protein', points: 15, full: 50 },
     { kind: 'stock', name: 'Calcium', res: 'calcium', points: 15, full: 50 },
-    { kind: 'stock', name: 'Clothes', res: 'clothes', points: 15, full: 5 },
+    { kind: 'stock', name: 'Clothes', res: 'clothes', points: 15, full: 50 },
     { kind: 'inverse', name: 'No disease', res: 'disease', points: 25, full: 100 },
   ],
   productivity: { res: 'productivity', rate: 0.001, min: 1 },

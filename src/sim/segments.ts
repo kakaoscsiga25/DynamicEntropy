@@ -25,14 +25,17 @@ export interface Segment {
 /** The second fire: part of getting to the first Tool. */
 export const FURNACE = 'build_furnace';
 
-/** Clothes are full when not even one more piece fits (sewing waits for room, work keeps wearing them). */
-const wardrobeFull = (g: Game) => g.resource('clothes').amount >= g.resource('clothes').max - 1;
+/** Clothes are full when not even one more batch fits (sewing waits for room, work keeps wearing them). */
+const wardrobeFull = (g: Game) => {
+  const sewn = g.converter('sew_clothes').makes.find((m) => m.resource.id === 'clothes')?.amount ?? 1;
+  return g.resource('clothes').amount >= g.resource('clothes').max - sewn;
+};
 
 export const SEGMENTS: Segment[] = [
   {
     id: 'clothes',
     name: 'Full wardrobe',
-    goal: 'Clothes 19+/20',
+    goal: 'Clothes 190+/200',
     done: wardrobeFull,
     focus: () => ['clothes'],
   },

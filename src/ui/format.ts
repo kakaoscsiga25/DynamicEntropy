@@ -5,6 +5,11 @@ export function num(x: number): string {
   return String(Number(x.toFixed(2)));
 }
 
+/** Like num, but tiny amounts keep a third decimal (0.0025 → "0.003", not "0"). */
+export function fine(x: number): string {
+  return Math.abs(x) < 0.1 && x !== 0 ? String(Number(x.toFixed(3))) : num(x);
+}
+
 /** Stock amounts: whole numbers, but keep one decimal for small fractional values. */
 export function stock(x: number): string {
   if (Math.abs(x) < 10 && Math.abs(x - Math.round(x)) > 0.05) return x.toFixed(1);

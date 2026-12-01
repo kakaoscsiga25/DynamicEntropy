@@ -25,18 +25,18 @@ const hurts = (clothes: number, bare: number, worn: number) => ({
 });
 /** A worn-out tool is repaired with iron. */
 const IRON_REPAIR = [{ res: 'iron', amount: 1 }, { res: 'stamina', amount: 10 }];
-const WOOD_CUTTING = hurts(0.02, 3, 1);
-const QUARRY = hurts(0.02, 2.5, 0.8);
-const DIG_CLAY = hurts(0.015, 1.2, 0.4);
-const IRON_MINE = hurts(0.02, 2, 0.6);
-const TOOL_MAKER = hurts(0.015, 2.5, 0.8);
-const GATHER_FRUIT = hurts(0.005, 0.4, 0.1);
-const GATHER_HERBS = hurts(0.005, 0.3, 0.1);
-const START_FIRE = hurts(0.005, 0.8, 0.2);
-const BAKING = hurts(0.005, 0.5, 0.1);
-const SHEARING = hurts(0.005, 0.5, 0.1);
-const TAME_SHEEP = hurts(0.05, 3, 1);
-const FISHING = hurts(0.005, 0.3, 0.1);
+const WOOD_CUTTING = hurts(0.2, 3, 1);
+const QUARRY = hurts(0.2, 2.5, 0.8);
+const DIG_CLAY = hurts(0.15, 1.2, 0.4);
+const IRON_MINE = hurts(0.2, 2, 0.6);
+const TOOL_MAKER = hurts(0.15, 2.5, 0.8);
+const GATHER_FRUIT = hurts(0.1, 0.4, 0.1);
+const GATHER_HERBS = hurts(0.1, 0.3, 0.1);
+const START_FIRE = hurts(0.1, 0.8, 0.2);
+const BAKING = hurts(0.1, 0.5, 0.1);
+const SHEARING = hurts(0.1, 0.5, 0.1);
+const TAME_SHEEP = hurts(0.5, 3, 1);
+const FISHING = hurts(0.1, 0.3, 0.1);
 
 export const NODES: ConverterDef[] = [
   // ======================================================== Home: sleeping, eating
@@ -462,7 +462,7 @@ export const NODES: ConverterDef[] = [
       { res: 'fabric', amount: 2 },
       { res: 'stamina', amount: 2 },
     ],
-    makes: [{ res: 'clothes', amount: 1 }],
+    makes: [{ res: 'clothes', amount: 10 }],
   },
   {
     // (Listed after Sew clothes: clothes get the fabric first, they prevent far more than bandages heal.)

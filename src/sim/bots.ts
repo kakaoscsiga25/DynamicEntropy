@@ -315,7 +315,7 @@ function plan(game: Game, style: Style) {
   // Staying productive: some of every food, clothes, soap, medicine and
   // bandages, and the nutrition / hygiene bars up.
   for (const [id, amount] of [
-    ['grains', 50], ['vitamins', 50], ['protein', 50], ['calcium', 50], ['hygiene', 60], ['clothes', 10],
+    ['grains', 50], ['vitamins', 50], ['protein', 50], ['calcium', 50], ['hygiene', 60], ['clothes', 100],
     ['bread', 6], ['fruit', 8], ['soap', 2], ['catch', 2], ['cheese', 2],
   ] as const) {
     raise(res(id), amount);
@@ -325,7 +325,7 @@ function plan(game: Game, style: Style) {
   if (stage === 'forge') raise(res('tool'), 1);
   if (res('disease').amount > 5) raise(res('medicine'), 2);
   // Bandages only once there are clothes: the fabric protects far more as clothes.
-  if (res('injury').amount > 5 && res('clothes').amount >= 5) raise(res('bandage'), 3);
+  if (res('injury').amount > 5 && res('clothes').amount >= 50) raise(res('bandage'), 3);
 
   // Walk the supply chain backwards until nothing changes.
   const useful = new Set<Converter>();
@@ -454,9 +454,9 @@ function plan(game: Game, style: Style) {
   }
   const sew = node('sew_clothes');
   if (sew) {
-    if (res('clothes').amount < Math.max(10, want.get(res('clothes')) ?? 0)) on.add(sew);
+    if (res('clothes').amount < Math.max(100, want.get(res('clothes')) ?? 0)) on.add(sew);
     else on.delete(sew);
-    // (The Tailor rule would stop it at 8: not while filling the wardrobe.)
+    // (The Tailor rule would stop it at 80: not while filling the wardrobe.)
     sew.guards.forEach((_, i) => game.setGuard(sew.id, i, stage !== 'clothes'));
   }
 

@@ -18,6 +18,19 @@ import type { ConverterDef } from '../defs.ts';
 /** The Forest regrows while it has at least this much Plant (the Forester rule keeps it). */
 export const FOREST_MIN = 50;
 
+/**
+ * The phases of the night, by Dreaming (Sleep adds 5 a second: a night is 20 s).
+ * A dream phase node starts its cycles only in its range (a started one finishes).
+ */
+export const PHASES = {
+  light: [0, 25],
+  deep: [30, 65],
+  rem: [70, 100],
+} as const;
+
+/** Slumber a dream phase uses per cycle as written; it takes up to 8× that (all the houses: 40 a second). */
+const SLUMBER = { res: 'slumber', amount: 5, fuel: 8 };
+
 /** Hard work hurts: Clothes per cycle it wears out, Injuries per cycle without / with them. */
 const hurts = (clothes: number, bare: number, worn: number) => ({
   need: { res: 'clothes', amount: clothes, optional: true, protects: true },
@@ -41,25 +54,124 @@ const FISHING = hurts(0.1, 0.3, 0.1);
 export const NODES: ConverterDef[] = [
   // ======================================================== Home: sleeping, eating
   {
-    id: 'wake_up', name: 'Wake up', region: 'home', x: -940, y: 710, unstoppable: true,
-    needs: [{ res: 'dreaming', amount: 100, atLeast: 100 }],
-    // You remember some of your dreams: write them down before they fade.
-    makes: [{ res: 'stamina', amount: 100 }, { res: 'fragment', amount: 3, byproduct: true }],
+    id: 'wake_up', name: 'Wake up', region: 'home', x: -940, y: 740, unstoppable: true,
+    // You remember your Visions as Dream fragments (and a bit more): write them
+    // down before they fade.
+    needs: [
+      { res: 'dreaming', amount: 100, atLeast: 100 },
+      { res: 'visions', amount: 50, optional: true, yields: { res: 'fragment', amount: 1 } },
+    ],
+    makes: [{ res: 'stamina', amount: 100 }, { res: 'fragment', amount: 1, byproduct: true }],
   },
   {
     id: 'sleep', name: 'Sleep', region: 'home', x: -940, y: 560, unstoppable: true,
-    // You fall asleep when you have at most 1 Stamina left.
+    // You fall asleep when you have at most 1 Stamina left. A night (20 s) pays
+    // back a day's Tiredness; better houses make the sleep deeper (more Slumber).
     needs: [
       { res: 'stamina', amount: 0, atMost: 1 },
       { res: 'dreaming', amount: 0 },
+      { res: 'tiredness', amount: 5, optional: true },
     ],
-    makes: [{ res: 'dreaming', amount: 5 }],
+    makes: [{ res: 'dreaming', amount: 5 }, { res: 'slumber', amount: 5 }],
+  },
+
+  // ======================================================== Dreams: while you sleep
+  // The night goes light sleep → deep sleep → REM (see PHASES). Each phase splits
+  // its Slumber between its parts (the player sets the shares); more Slumber
+  // (better houses) does more of everything. Stress makes the deep sleep and the
+  // dreams shallower, Gloom greys the dreams (see EFFECTS in resources.ts).
+  {
+    id: 'light_sleep', name: 'Light sleep', region: 'dream_light', x: -1320, y: 540, unstoppable: true,
+    split: {
+      title: 'Light sleep',
+      of: 'the Slumber',
+      text: "Unwinding takes the day's Stress away (stressed, your deep sleep and dreams are shallower, and you may get Insomnia). Replaying the day makes Memories for the deep sleep.",
+    },
+    needs: [SLUMBER, { res: 'dreaming', amount: 0, atMost: PHASES.light[1], atStart: true }],
+    makes: [],
+    parts: [
+      { id: 'unwind', name: 'Unwind', icon: '🫧', color: '#9fd8ff', start: 0.5, needs: [{ res: 'stress', amount: 2, optional: true }] },
+      { id: 'replay', name: 'Replay the day', icon: '🧩', color: '#d4a5ff', start: 0.5, makes: [{ res: 'memories', amount: 2 }] },
+    ],
+  },
+  {
+    // Falling asleep stressed keeps you awake at night.
+    id: 'restless', name: 'Restless', region: 'dream_light', x: -1320, y: 740, nature: true,
+    needs: [
+      { res: 'slumber', amount: 0 },
+      { res: 'dreaming', amount: 0, atMost: PHASES.light[1] },
+      { res: 'stress', amount: 0, atLeast: 40 },
+    ],
+    makes: [{ res: 'insomnia', amount: 1, byproduct: true }],
+  },
+  {
+    id: 'deep_sleep', name: 'Deep sleep', region: 'dream_deep', x: -1640, y: 540, unstoppable: true,
+    split: {
+      title: 'Deep sleep',
+      of: 'the Slumber',
+      text: 'Rest pays back Tiredness (your sleep debt) and Insomnia. Consolidating turns Memories into Symbols for your dreams; diving brings up Stardust.',
+    },
+    needs: [SLUMBER, { res: 'dreaming', amount: 0, atLeast: PHASES.deep[0], atMost: PHASES.deep[1], atStart: true }],
+    makes: [],
+    parts: [
+      {
+        id: 'rest', name: 'Rest', icon: '🛌', color: '#c7b8a0', start: 0.4,
+        needs: [{ res: 'tiredness', amount: 4, optional: true }, { res: 'insomnia', amount: 1, optional: true }],
+      },
+      {
+        id: 'consolidate', name: 'Consolidate', icon: '🔣', color: '#8ec5ff', start: 0.3,
+        needs: [{ res: 'memories', amount: 2, optional: true, yields: { res: 'symbols', amount: 0.5 } }],
+      },
+      { id: 'dive', name: 'Dive', icon: '⭐', color: '#ffe9a3', start: 0.3, makes: [{ res: 'stardust', amount: 1 }] },
+    ],
+  },
+  {
+    id: 'rem_sleep', name: 'REM sleep', region: 'dream_rem', x: -1960, y: 540, unstoppable: true,
+    split: {
+      title: 'REM sleep',
+      of: 'the Slumber',
+      text: 'Vivid dreams turn Symbols into Visions: you remember them as Dream fragments when you wake up. Building turns Stardust into Moonstone (the Dreams panel). Bright dreams chase the Gloom away.',
+    },
+    needs: [SLUMBER, { res: 'dreaming', amount: 0, atLeast: PHASES.rem[0] }],
+    makes: [],
+    parts: [
+      {
+        id: 'vivid', name: 'Vivid dreams', icon: '🔮', color: '#e08cff', start: 0.5,
+        needs: [{ res: 'symbols', amount: 2, optional: true, yields: { res: 'visions', amount: 1 } }],
+      },
+      {
+        id: 'build', name: 'Build', icon: '💎', color: '#b8f0ff', start: 0.4,
+        needs: [{ res: 'stardust', amount: 2, optional: true, yields: { res: 'moonstone', amount: 0.25 } }],
+      },
+      { id: 'bright', name: 'Bright dreams', icon: '🌈', color: '#ffd27f', start: 0.1, needs: [{ res: 'gloom', amount: 2, optional: true }] },
+    ],
+  },
+  {
+    // A stressed mind dreams badly: nightmares eat your Visions and leave Gloom.
+    id: 'nightmare', name: 'Nightmare', region: 'dream_rem', x: -1960, y: 765, nature: true,
+    needs: [
+      { res: 'slumber', amount: 0 },
+      { res: 'dreaming', amount: 0, atLeast: PHASES.rem[0] },
+      { res: 'stress', amount: 0, atLeast: 50 },
+      { res: 'visions', amount: 1, optional: true },
+    ],
+    makes: [{ res: 'gloom', amount: 0.5, byproduct: true }],
+  },
+  {
+    // Built in the Dreams panel: Stardust straight into Visions, no Symbols needed.
+    id: 'flying', name: 'Flying', region: 'dream_rem', x: -1960, y: 920, requires: 'learn_flying',
+    needs: [
+      { res: 'slumber', amount: 0 },
+      { res: 'dreaming', amount: 0, atLeast: PHASES.rem[0] },
+      { res: 'stardust', amount: 1 },
+    ],
+    makes: [{ res: 'visions', amount: 1.5 }],
   },
 
   // ======================================================== Nature: runs by itself
   {
     // Fish multiply fastest when the pond is half full.
-    id: 'spawning', name: 'Spawning', region: 'pond', x: -640, y: 1520, nature: true, cycle: 2,
+    id: 'spawning', name: 'Spawning', region: 'pond', x: -640, y: 1530, nature: true, cycle: 2,
     growth: { res: 'fish', shape: 'logistic' },
     needs: [{ res: 'fish', amount: 0, atLeast: 1 }],
     makes: [{ res: 'fish', amount: 0.6 }],
@@ -68,17 +180,38 @@ export const NODES: ConverterDef[] = [
     // Sheep eat hay; a flock grows fastest when the pasture is half full.
     id: 'flock', name: 'Flock', region: 'pasture', x: 660, y: 1210, nature: true, cycle: 4,
     growth: { res: 'sheep', shape: 'logistic' },
+    // Every sheep eats hay and leaves manure: a bigger flock, more of both (20 sheep: 0.5 a cycle).
     needs: [
-      { res: 'hay', amount: 0.5 },
+      { res: 'hay', amount: 0.025, per: 'sheep' },
       { res: 'sheep', amount: 0, atLeast: 2 },
     ],
-    makes: [{ res: 'sheep', amount: 0.3 }, { res: 'manure', amount: 0.5, byproduct: true }],
+    makes: [{ res: 'sheep', amount: 0.3 }, { res: 'manure', amount: 0.025, per: 'sheep', byproduct: true }],
   },
   {
     // Dirt makes you sick: wash before your Hygiene drops to 20.
     id: 'germs', name: 'Germs', region: 'care', x: -940, y: -60, nature: true,
     needs: [{ res: 'hygiene', amount: 0, atMost: 20 }],
     makes: [{ res: 'disease', amount: 0.06 }],
+  },
+  {
+    // Sleep debt: more than a day's work since you slept (you ate to stay awake) stresses you.
+    id: 'overtired', name: 'Overtired', region: 'care', x: -940, y: -400, nature: true,
+    needs: [
+      { res: 'tiredness', amount: 0, atLeast: 100 },
+      { res: 'dreaming', amount: 0, atMost: 0 },
+    ],
+    makes: [{ res: 'stress', amount: 0.4, byproduct: true }],
+  },
+  {
+    // Bad injuries hurt your mind too.
+    id: 'pain', name: 'Pain', region: 'care', x: -940, y: -230, nature: true,
+    needs: [{ res: 'injury', amount: 0, atLeast: 50 }],
+    makes: [{ res: 'stress', amount: 0.15, byproduct: true }],
+  },
+  {
+    id: 'fever', name: 'Fever', region: 'care', x: -940, y: 280, nature: true,
+    needs: [{ res: 'disease', amount: 0, atLeast: 30 }],
+    makes: [{ res: 'stress', amount: 0.15, byproduct: true }],
   },
   {
     // So do cold nights: keep a fire (any of them) above 20° while you sleep.
@@ -116,7 +249,7 @@ export const NODES: ConverterDef[] = [
     // More wood = hotter. The fire cools by 1.5% a second, so it settles at
     // about 133° × wood per cycle (0.6 → 80°: cooking and baking). Needs embers
     // (10°) to burn. Bricks (160°+) take a lot of wood, 200° all it can burn.
-    id: 'fireplace', name: 'Fireplace', region: 'fire_clay', x: 1390, y: 180, cycle: 5,
+    id: 'fireplace', name: 'Fireplace', region: 'fire_clay', x: 1390, y: 200, cycle: 5,
     throttle: { label: 'Wood per cycle', min: 0, max: 1.5, step: 0.01, start: 0.6 },
     needs: [
       { res: 'wood', amount: 1 },
@@ -128,7 +261,7 @@ export const NODES: ConverterDef[] = [
     // A second fire (built in the Build panel), made for heat: the same wood
     // makes it three times as hot (about 400° × wood per cycle), so it's the
     // forge's fire: 220° at 0.55 wood. With every upgrade and all the wood: 300°.
-    id: 'furnace', name: 'Furnace', region: 'fire_clay', x: 1390, y: 340, cycle: 5, requires: 'build_furnace',
+    id: 'furnace', name: 'Furnace', region: 'fire_clay', x: 1390, y: 375, cycle: 5, requires: 'build_furnace',
     throttle: { label: 'Wood per cycle', min: 0, max: 0.6, step: 0.01, start: 0.55 },
     needs: [{ res: 'wood', amount: 1 }],
     makes: [{ res: 'furnace', amount: 30 }, { res: 'ash', amount: 0.5 }],
@@ -146,7 +279,7 @@ export const NODES: ConverterDef[] = [
   },
   {
     // Only while awake, and only when the Stamina isn't wasted (at most 80% of the limit).
-    id: 'eat_bread', name: 'Eat bread', region: 'home', x: -340, y: 880,
+    id: 'eat_bread', name: 'Eat bread', region: 'home', x: -340, y: 890,
     needs: [
       { res: 'bread', amount: 1 },
       { res: 'dreaming', amount: 0, atMost: 0 },
@@ -300,6 +433,14 @@ export const NODES: ConverterDef[] = [
     makes: [{ res: 'wood', amount: 1 }, WOOD_CUTTING.make],
   },
   {
+    // Dead branches from the forest floor: hard work for a little wood (20
+    // Stamina a piece, no Plant). Enough for an upgrade now and then, never for
+    // a fire: even nonstop it gathers 0.1 a second, a fireplace burns 0.12.
+    id: 'gather_wood', name: 'Gather wood', region: 'wilds', x: 960, y: -90, cycle: 3,
+    needs: [{ res: 'stamina', amount: 6 }],
+    makes: [{ res: 'wood', amount: 0.3 }],
+  },
+  {
     // Plants soaked in water fall apart into pulp (slow, but it needs nobody).
     id: 'soak_pulp', name: 'Soak pulp', region: 'wilds', x: 360, y: 240, cycle: 6,
     needs: [
@@ -372,42 +513,82 @@ export const NODES: ConverterDef[] = [
 
   // ======================================================== Fields
   {
-    // One big field split between crops (the player sets the shares). Wheat and
-    // cotton use up the Soil, clover gives it back (and makes Hay); fertilizer
-    // is taken whenever there is some (ash: what's above 3) and the Soil has room. The harvest follows the Soil:
-    // ×0.4 on worn-out soil, ×1 on soil at 100.
+    // One big field split between crops (the player sets the shares; a fifth
+    // each at first). Wheat, cotton and fruit use up the Soil, clover makes Hay,
+    // and land left fallow (crop rotation) gives Soil back. The harvest grows
+    // with the Soil: ×1 on worn-out soil, up to ×3 on soil at 100. More Soil:
+    // compost spread by Fertilize, and a little by itself.
     id: 'field', name: 'Field', region: 'fields', x: 960, y: 570, cycle: 3,
-    growth: { res: 'soil', base: 0.4, perUnit: 0.006, maxFactor: 1 },
+    split: {
+      title: 'Crops',
+      of: 'the field',
+      text: "Wheat, cotton and fruit use up the Soil, clover makes Hay, and land left fallow gives Soil back, the faster the more worn out it is: a third fallow keeps it at about 50. The more Soil, the bigger the harvest (up to ×3 at 100): spread compost on it (Fertilize) to sow more. A full crop doesn't stop the others: its surplus is lost.",
+    },
+    growth: { res: 'soil', base: 1, perUnit: 0.02, maxFactor: 3 },
     needs: [
       { res: 'water', amount: 0.3 },
       { res: 'seed', amount: 0, atLeast: 10 },
-      { res: 'ash', amount: 0.05, atLeast: 3, optional: true, yields: { res: 'soil', amount: 4 } },
-      { res: 'manure', amount: 0.1, optional: true, yields: { res: 'soil', amount: 3 } },
-      { res: 'compost', amount: 0.1, optional: true, yields: { res: 'soil', amount: 2 } },
     ],
     makes: [{ res: 'seed', amount: 0.1, byproduct: true }],
     parts: [
       {
-        id: 'wheat', name: 'Wheat', icon: '🌾', color: '#e8c547', start: 0.5,
-        needs: [{ res: 'soil', amount: 0.4, optional: true }],
-        makes: [{ res: 'wheat', amount: 2 }],
+        id: 'wheat', name: 'Wheat', icon: '🌾', color: '#e8c547', start: 0.2,
+        needs: [{ res: 'soil', amount: 1.2, optional: true }],
+        makes: [{ res: 'wheat', amount: 1 }],
       },
       {
-        id: 'cotton', name: 'Cotton', icon: '☁️', color: '#e9ecf5', start: 0.5,
-        needs: [{ res: 'soil', amount: 0.4, optional: true }],
-        makes: [{ res: 'cotton', amount: 2 }],
+        id: 'cotton', name: 'Cotton', icon: '☁️', color: '#e9ecf5', start: 0.2,
+        needs: [{ res: 'soil', amount: 1.2, optional: true }],
+        makes: [{ res: 'cotton', amount: 1 }],
       },
       {
-        id: 'clover', name: 'Clover', icon: '🍀', color: '#8fd16a', start: 0,
-        makes: [{ res: 'hay', amount: 2 }, { res: 'soil', amount: 0.6, byproduct: true }],
+        id: 'clover', name: 'Clover', icon: '🍀', color: '#8fd16a', start: 0.2,
+        makes: [{ res: 'hay', amount: 1 }],
       },
       {
         // Fruit without picking it by hand (it rots if nobody eats it).
-        id: 'orchard', name: 'Fruit', icon: '🍎', color: '#ff6b81', start: 0,
-        needs: [{ res: 'soil', amount: 0.2, optional: true }],
-        makes: [{ res: 'fruit', amount: 2 }],
+        id: 'orchard', name: 'Fruit', icon: '🍎', color: '#ff6b81', start: 0.2,
+        needs: [{ res: 'soil', amount: 0.6, optional: true }],
+        makes: [{ res: 'fruit', amount: 1 }],
+      },
+      {
+        // Crop rotation: a share of the field rests and its Soil comes back: the
+        // more worn out, the faster (refill; a side product, the harvest's ×Soil
+        // doesn't multiply it). Into empty Soil it gives 4× what the same share of
+        // wheat uses, so the Soil settles where both are even: a third fallow, two
+        // thirds wheat at 50 (×2 harvest), half fallow at 75. Higher: more fallow,
+        // or compost spread on it (Fertilize).
+        id: 'fallow', name: 'Fallow', icon: '🌱', color: '#9b6b43', start: 0.2,
+        makes: [{ res: 'soil', amount: 4.8, byproduct: true, refill: true }],
       },
     ],
+  },
+  {
+    // Spreading compost on the field: more Soil, a bigger harvest. Waits when
+    // the Soil is full. Same cycle as the Field: it makes a bit less Soil than
+    // the Field uses at most (all wheat); its upgrades double it.
+    id: 'fertilize', name: 'Fertilize', region: 'fields', x: 960, y: 890, cycle: 3,
+    needs: [
+      { res: 'compost', amount: 0.5 },
+      { res: 'stamina', amount: 1 },
+    ],
+    makes: [{ res: 'soil', amount: 1 }],
+  },
+  {
+    // Storage: what rots by itself and turns into something else (the resource's
+    // fade, see resources.ts), shown as a node so no conversion is hidden.
+    id: 'fruit_rots', name: 'Fruit rots', region: 'storage', x: 1390, y: 1220, decay: 'fruit',
+    needs: [],
+    makes: [],
+  },
+  {
+    // Manure rots into compost by itself; ash thrown on the heap helps (what's above 3).
+    id: 'compost_heap', name: 'Compost heap', region: 'fields', x: 660, y: 990, nature: true, cycle: 5,
+    needs: [
+      { res: 'manure', amount: 1 },
+      { res: 'ash', amount: 0.5, atLeast: 3, optional: true, yields: { res: 'compost', amount: 1.2 } },
+    ],
+    makes: [{ res: 'compost', amount: 0.6 }],
   },
   {
     id: 'mill', name: 'Mill', region: 'fields', x: 660, y: 630,
@@ -495,7 +676,7 @@ export const NODES: ConverterDef[] = [
   },
   {
     // More sheep, more milk (×1 at 4 sheep, up to ×2.6 at 20). It goes off fast.
-    id: 'milking', name: 'Milking', region: 'pasture', x: 960, y: 1450, cycle: 2,
+    id: 'milking', name: 'Milking', region: 'pasture', x: 960, y: 1460, cycle: 2,
     growth: { res: 'sheep', perUnit: 0.1, maxFactor: 2.6 },
     needs: [
       { res: 'sheep', amount: 0, atLeast: 4 },
@@ -589,7 +770,7 @@ export const NODES: ConverterDef[] = [
 
   // Last: only uses Stamina nothing else wants (to fall asleep when nothing works).
   {
-    id: 'twiddling_thumbs', name: 'Twiddling thumbs', region: 'home', x: -940, y: 870,
+    id: 'twiddling_thumbs', name: 'Twiddling thumbs', region: 'home', x: -940, y: 900,
     needs: [{ res: 'stamina', amount: 1 }],
     makes: [],
   },

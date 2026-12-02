@@ -13,7 +13,10 @@ const node = (id: string, def: Partial<ConverterDef>): ConverterDef => ({
 
 export const FIXTURE: GameData = {
   resources: [
-    res('stamina', 100, { start: 100, awake: true }),
+    res('stamina', 100, { start: 100, awake: true, spent: [{ res: 'tiredness', amount: 1 }] }),
+    res('tiredness', 200),
+    res('stress', 100),
+    res('slumber', 100, { asleep: true }),
     res('dreaming', 100, { dream: true }),
     res('health', 100, { start: 100 }),
     res('productivity', 100, { start: 100 }),
@@ -101,6 +104,16 @@ export const FIXTURE: GameData = {
       needs: [{ res: 'stamina', amount: 10 }, { res: 'clothes', amount: 1, optional: true, protects: true }],
       makes: [{ res: 'clay', amount: 1 }, { res: 'injury', amount: 4, worn: 1, byproduct: true }],
     }),
+    // A dream: works on Slumber (up to 4× its 5) while you sleep, starts only while Dreaming ≤ 50.
+    node('dream', {
+      unstoppable: true,
+      needs: [
+        { res: 'slumber', amount: 5, fuel: 4 },
+        { res: 'dreaming', amount: 0, atMost: 50, atStart: true },
+        { res: 'stress', amount: 2, optional: true },
+      ],
+      makes: [{ res: 'memory', amount: 2 }],
+    }),
     // Twice as fast and ×1.5 output by a fire at 20–60°.
     node('dry', {
       boost: { heat: [20, 60], speed: 2, output: 1.5, label: 'By the fire' },
@@ -126,6 +139,7 @@ export const FIXTURE: GameData = {
     },
     { id: 'axe', name: 'Axe', tool: true, costs: [], changes: [{ converter: 'chop', mode: 'by', makes: [{ res: 'wood', amount: 1 }] }] },
     { id: 'big_field', name: 'Big field', costs: [], changes: [{ converter: 'field', mode: 'by', makes: [{ res: 'wheat', amount: 2 }] }] },
+    { id: 'rich_ash', name: 'Rich ash', costs: [], changes: [{ converter: 'field', mode: 'by', needs: [{ res: 'ash', yields: { res: 'soil', amount: 2 } }] }] },
   ] satisfies UpgradeDef[],
   sections: [{ id: 'home', name: 'Home' }, { id: 'mind', name: 'Mind', panel: 'research' }],
 };
@@ -147,6 +161,15 @@ export const FIXTURE_HEALTH: GameData = {
     productivity: { res: 'productivity', rate: 0.5, min: 1 },
   },
   injury: { res: 'injury', speed: [[10, 1], [100, 0.6], [200, 0.1]] },
+};
+
+/** The same game where Stress makes the dream shallower (×0.5 at 100) and gathering make less (×0.5 at 100). */
+export const FIXTURE_MIND: GameData = {
+  ...FIXTURE,
+  effects: [
+    { res: 'stress', nodes: ['dream'], mode: 'depth', curve: [[0, 1], [100, 0.5]], label: 'Stress' },
+    { res: 'stress', nodes: ['gather'], mode: 'output', curve: [[0, 1], [100, 0.5]], label: 'Stress' },
+  ],
 };
 
 /** Ticks in one cycle at 100% pace (10). */

@@ -2,7 +2,8 @@
   import { game, ui, select, selectResource, toggleConverter, setPace, setThrottle, setTarget, setShares, setGuard, sharpen } from '../ui/session.svelte';
   import { fine, num, stock } from '../ui/format';
   import { PACE_MIN, PACE_STEP, paceEfficiency, paceOutput, wearFactor, AUTO_SHARPEN_AT } from '../game/engine';
-  import { displayLines, protectLines, type DisplayLine } from '../ui/layout';
+  import { displayLines, extraLines, protectLines, type DisplayLine, type ExtraLine } from '../ui/layout';
+  import type { Converter, Resource } from '../game/engine';
   import { recipeText } from './RecipeChip.svelte';
   import UpgradeCard from './UpgradeCard.svelte';
   import PartsBar from './PartsBar.svelte';
@@ -10,6 +11,43 @@
   import { settleTemp } from './fire';
 
   let { id }: { id: string } = $props();
+
+  /**
+   * How each output adds up per cycle: recipe amount × its share of the node
+   * (Field crops) × everything that multiplies it, + what the optional inputs
+   * give (not multiplied). Only for outputs where that's more than the recipe.
+   */
+  function outputSums(c: Converter, outs: DisplayLine[], extras: ExtraLine[]) {
+    const bonus = (res: Resource) => extras.filter((x) => x.gives && x.gives.resource === res && x.gives.now > 1e-9);
+    const sums: { icon: string; name: string; terms: string; total: number }[] = [];
+    for (const d of outs) {
+      const part = d.recipes.length === 1 ? d.recipe.part : null;
+      const share = part !== null ? c.shares[part] : null;
+      const mult = d.base * (share ?? 1) > 1e-9 ? d.amount / (d.base * (share ?? 1)) : 1;
+      const extra = bonus(d.recipe.resource);
+      if (share === null && Math.abs(mult - 1) < 0.005 && extra.length === 0) continue;
+      let terms = num(d.base);
+      if (share !== null) terms += ` × ${Math.round(share * 100)}% of ${c.def.split?.of ?? 'it'}`;
+      if (Math.abs(mult - 1) >= 0.005) terms += ` × ${mult.toFixed(2)}`;
+      for (const x of extra) terms += ` + ${fine(x.gives!.now)} from ${x.need.recipe.resource.def.icon} ${x.need.recipe.resource.name}`;
+      sums.push({ icon: d.recipe.resource.def.icon, name: d.recipe.resource.name, terms, total: d.amount + extra.reduce((t, x) => t + x.gives!.now, 0) });
+    }
+    // Made only by an optional input (Symbols from Memories).
+    for (const x of extras) {
+      const g = x.gives;
+      if (!g || g.now <= 1e-9 || outs.some((d) => d.recipe.resource === g.resource)) continue;
+      const from = x.need.recipe.resource;
+      const prev = sums.find((p) => p.name === g.resource.name && !outs.some((d) => d.recipe.resource === g.resource));
+      const term = `${fine(g.now)} from ${from.def.icon} ${from.name}`;
+      if (prev) {
+        prev.terms += ` + ${term}`;
+        prev.total += g.now;
+      } else {
+        sums.push({ icon: g.resource.def.icon, name: g.resource.name, terms: term, total: g.now });
+      }
+    }
+    return sums;
+  }
 
   const conv = $derived(game.converter(id));
   const region = $derived(game.data.regions.find((r) => r.id === conv.def.region)!);
@@ -41,6 +79,8 @@
       };
     };
     const ins = displayLines(c, 'in').map(row);
+    const outs = displayLines(c, 'out');
+    const extras = extraLines(c);
     const fire = game.fireOf(c);
     return {
       name: c.name,
@@ -53,15 +93,32 @@
       blocking: blocking.map((r) => (r.heat ? `a fire at ${num(r.atLeast)}–${num(r.atMost)}°` : r.guard ? `the rule "${r.guard.label}"` : r.resource.name)),
       blockedOut: blockedOut.map((r) => r.resource.name),
       sleeping: c.sleeping,
+      dreamNode: c.needsAsleep,
+      decay: c.decaying
+        ? { res: c.decaying, rate: c.decayRate(), full: c.decaying.def.fade!.rate, into: c.makes[0].resource, each: c.makes[0].amount, awakeOnly: !!c.decaying.def.fade!.awakeOnly }
+        : null,
       progress: c.cycle ? Math.round(c.cycle.progress * 100) : 0,
       inputs: ins.filter((r) => r.kind === 'consume'),
       optional: ins.filter((r) => r.kind === 'optional'),
       catalysts: ins.filter((r) => r.kind === 'catalyst'),
       heat: ins.filter((r) => r.kind === 'heat'),
       conditions: ins.filter((r) => r.kind === 'condition'),
-      outputs: displayLines(c, 'out').map(row),
+      outputs: outs.map(row),
+      // What the optional inputs give (soap → Hygiene), as rows of the output list.
+      gives: extras
+        .filter((x) => x.gives)
+        .map((x) => ({
+          res: x.gives!.resource,
+          from: x.need.recipe.resource,
+          now: x.gives!.now,
+          max: x.gives!.max,
+          each: x.need.recipe.yields?.amount ?? 0,
+        })),
+      sums: c.decaying ? [] : outputSums(c, outs, extras),
       // What multiplies the outputs now.
       factors: [
+        ...(c.fuelLine ? [{ name: `${c.fuelLine.resource.def.icon} ${c.fuelLine.resource.name} (more of everything)`, value: c.fuelScale() }] : []),
+        ...c.effectFactors().map((e) => ({ name: `${e.resource.def.icon} ${e.def.label}`, value: e.value })),
         ...(c.growth ? [{ name: `${c.growth.shape === 'logistic' ? 'Breeding' : 'Growth'} (${c.growth.resource.name})`, value: c.growthFactor() }] : []),
         ...(c.needsAwake && game.healthDef ? [{ name: `Productivity ${Math.round(game.productivity())}%`, value: game.workFactor() }] : []),
         ...(c.wears ? [{ name: `Tool ${Math.ceil(c.condition)}%`, value: wearFactor(c.condition) }] : []),
@@ -139,10 +196,22 @@
   // What the node is doing in its cycle: start (take inputs) → run → end (put out outputs).
   const status = $derived.by(() => {
     const list = (names: string[]) => names.join(', ');
+    const d = view.decay;
+    if (d) {
+      const rate = `${Number((d.rate * 100).toFixed(1))}%`;
+      const slowed = d.rate < d.full - 1e-9 ? ` (slowed down from ${Number((d.full * 100).toFixed(1))}%)` : '';
+      return (
+        `Not work: ${d.res.name} in storage rots by itself, ${rate} of the stock every second${slowed}, and each one that rots gives ${num(d.each)} ${d.into.name}. ` +
+        `It can't be stopped: the more ${d.res.name} you keep, the more rots.` +
+        (view.state === 'ok' ? '' : ` Nothing rots now (there's no ${d.res.name}).`)
+      );
+    }
     switch (view.state) {
       case 'noInput':
-        if (view.sleeping) return "Can't start a cycle while you sleep: it uses Stamina, which only works while you're awake.";
         return view.blocking.length ? `Can't start the next cycle, waiting for: ${list(view.blocking)}.` : 'Waiting for input.';
+      case 'resting':
+        if (view.dreamNode) return `A dream: it only works while you sleep, on 🌌 Slumber.${view.progress ? ` Its cycle (${view.progress}%) goes on tonight.` : ''}`;
+        return `You're asleep: it uses Stamina, which only works while you're awake.${view.progress ? ` Its cycle (${view.progress}%) goes on when you wake up.` : ''}`;
       case 'ok':
         return `Cycle running (${view.progress}%): the inputs are in, the outputs come out when it ends.`;
       case 'interrupted':
@@ -260,7 +329,7 @@
 
   {#if conv.parts.length}
     <section class="box">
-      <h3>Crops <small>drag the handles to split the field</small></h3>
+      <h3>{conv.def.split?.title ?? 'Parts'} <small>drag the handles to split {conv.def.split?.of ?? 'it'}</small></h3>
       <PartsBar {conv} big />
       <ul class="crops">
         {#each conv.parts as p, i (p.id)}
@@ -272,7 +341,7 @@
           </li>
         {/each}
       </ul>
-      <p class="pace-text">Wheat and cotton use up the Soil, clover gives it back (and makes Hay). Ash, manure and compost feed the Soil too. A full crop doesn't stop the others: its surplus is lost.</p>
+      {#if conv.def.split?.text}<p class="pace-text">{conv.def.split.text}</p>{/if}
     </section>
   {/if}
 
@@ -392,6 +461,22 @@
             <td class="num stock">{r.stock}/{num(r.max)}</td>
           </tr>
         {/each}
+        {#each view.gives as g}
+          <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+          <tr
+            class="out"
+            title="{g.res.name}: each {g.from.name} taken gives {fine(g.each)} (up to +{fine(g.max)} per cycle)"
+            onclick={() => selectResource(g.res.id)}
+            onpointerenter={() => (ui.hoverResource = g.res.id)}
+            onpointerleave={() => (ui.hoverResource = null)}
+          >
+            <td class="icon">{g.res.def.icon}</td>
+            <td>{g.res.name}<span class="sub"> · from {g.from.def.icon} {g.from.name}, if there's some</span></td>
+            <td class="num" class:pos={g.now > 1e-9}>+{fine(g.now)}</td>
+            <td class="num rate">{num(g.now / view.cycleSeconds)}/s</td>
+            <td class="num stock">{stock(g.res.amount)}/{num(g.res.max)}</td>
+          </tr>
+        {/each}
       </tbody>
     </table>
     {#if view.conditions.length}
@@ -408,6 +493,19 @@
           <span class:down={f.value < 0.999} class:up={f.value > 1.001}>{i ? ' · ' : ' '}{f.name} ×{f.value.toFixed(2)}</span>
         {/each}
       </p>
+    {/if}
+    {#if view.sums.length}
+      <div class="sums">
+        <b>How much comes out</b> <small>per cycle, now</small>
+        <ul>
+          {#each view.sums as x}
+            <li>{x.icon} {x.name}: {x.terms} = <b>{fine(x.total)}</b></li>
+          {/each}
+        </ul>
+        {#if view.gives.length}
+          <small>What the extras give isn't multiplied: each one taken always gives the same.</small>
+        {/if}
+      </div>
     {/if}
     {#if view.speeds.length}
       <p class="factors">
@@ -715,6 +813,25 @@
     margin: 8px 0 0;
     font-size: 12.5px;
     color: var(--muted);
+  }
+  .sums {
+    margin: 10px 0 0;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .sums small {
+    color: var(--muted);
+  }
+  .sums ul {
+    list-style: none;
+    padding: 0;
+    margin: 4px 0;
+    display: grid;
+    gap: 2px;
+    color: var(--muted);
+  }
+  .sums li b {
+    color: var(--text);
   }
   .conditions li.bad {
     color: var(--warn);

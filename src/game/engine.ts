@@ -4,8 +4,10 @@
 // fire temperatures, a Field split between crops, Productivity, tool wear and
 // automatic rules bought with Insight. v4: Health (Productivity follows it),
 // Injuries slow manual work, Clothes protect, fires can speed nodes up.
+// v5: dreams. While you sleep, dream nodes work on Slumber (their fuel); spent
+// Stamina leaves Tiredness and Stress; states of mind change how nodes work.
 
-import type { ChangeDef, ConverterDef, GameData, HealthDef, InjuryDef, RecipeDef, ResourceDef, Skill, UpgradeDef } from './defs.ts';
+import type { ChangeDef, ConverterDef, EffectDef, GameData, HealthDef, InjuryDef, RecipeDef, ResourceDef, Skill, UpgradeDef } from './defs.ts';
 import { DATA } from './content/index.ts';
 
 /** The game clock: everything advances once per tick. */
@@ -46,6 +48,9 @@ export function wearFactor(condition: number): number {
 
 /** Tools are sharpened automatically (Maintenance) at this condition. */
 export const AUTO_SHARPEN_AT = 30;
+
+/** A node with fuel starts a cycle only with at least this share of its written fuel amount. */
+export const FUEL_MIN = 0.2;
 
 export interface Growth {
   resource: Resource;
@@ -100,6 +105,8 @@ export class Resource {
   flow = 0;
   /** `flow` of the last tick (for rate display). */
   lastFlow = 0;
+  /** Using it up adds to these (Stamina spent → Tiredness, Stress). Set up by the game. */
+  spentInto: { resource: Resource; amount: number }[] = [];
 
   constructor(def: ResourceDef) {
     this.def = def;
@@ -119,8 +126,15 @@ export class Resource {
     return this.amount >= amount - EPS;
   }
 
-  take(amount: number): void {
-    if (this.canTake(amount)) this.amount = Math.max(0, this.amount - amount);
+  /**
+   * Uses some up. `spend`: it counts as spent (Stamina spent on work or an
+   * upgrade tires you; what an optional line drains doesn't).
+   */
+  take(amount: number, spend = true): void {
+    if (!this.canTake(amount)) return;
+    const used = Math.min(this.amount, amount);
+    this.amount = Math.max(0, this.amount - amount);
+    if (spend) for (const s of this.spentInto) s.resource.give(used * s.amount);
   }
 
   give(amount: number): void {
@@ -168,6 +182,14 @@ export class Recipe {
   protects = false;
   /** Makes: the amount when fully protected, or null (see RecipeDef.worn). */
   worn: number | null = null;
+  /** Needs: fuel, up to this many times `amount` (see RecipeDef.fuel), or null. */
+  fuel: number | null = null;
+  /** Only checked when a cycle starts (see RecipeDef.atStart). */
+  atStart = false;
+  /** Makes: less the fuller the stock is (see RecipeDef.refill). */
+  refill = false;
+  /** The amount is per unit of this stock (see RecipeDef.per), or null. */
+  per: Resource | null = null;
 
   constructor(resource: Resource, amount = 0, atLeast = 0, atMost = Infinity, byproduct = false, optional = false, yields: Recipe['yields'] = null) {
     this.resource = resource;
@@ -187,7 +209,21 @@ export class Recipe {
     r.ofMax = this.ofMax;
     r.protects = this.protects;
     r.worn = this.worn;
+    r.fuel = this.fuel;
+    r.atStart = this.atStart;
+    r.refill = this.refill;
+    r.per = this.per;
     return r;
+  }
+
+  /** Lines per unit of a stock (see RecipeDef.per): that stock now; 1 for other lines. */
+  perFactor(): number {
+    return this.per ? this.per.amount : 1;
+  }
+
+  /** Refill outputs: the share of what's missing in the stock now (1 when it's empty); 1 for other lines. */
+  refillFactor(): number {
+    return this.refill ? Math.max(0, 1 - this.resource.amount / this.resource.max) : 1;
   }
 
   get kind(): RecipeKind {
@@ -226,6 +262,7 @@ export type ConverterState =
   | 'ok'           // a cycle is running
   | 'interrupted'  // the running cycle had to stop for now (you fell asleep, a condition broke); it goes on later
   | 'full'         // the cycle is done, but its outputs don't fit in storage yet: it waits for room
+  | 'resting'      // not its time: manual work while you sleep, dreams while you're awake (a cycle in progress is kept)
   | 'stopped';     // switched off by the player (a cycle in progress is kept)
 
 export interface Part {
@@ -262,6 +299,8 @@ export class Converter {
   condition = 100;
   /** Automatic rules added by Mind upgrades. */
   guards: Recipe[] = [];
+  /** States of mind that change how this node works (Stress, Gloom...). Set up by the game. */
+  effects: { def: EffectDef; resource: Resource }[] = [];
 
   constructor(def: ConverterDef, game: Game) {
     this.def = def;
@@ -269,6 +308,13 @@ export class Converter {
     this.name = def.name;
     this.needs = def.needs.map((r) => game.recipe(r));
     this.makes = def.makes.map((r) => game.recipe(r));
+    if (def.decay) {
+      // A decay node: the resource that rots → what it turns into (per second, see inAmount / output).
+      const fade = game.resource(def.decay).def.fade;
+      if (!fade?.into) throw new Error(`${def.id}: ${def.decay} doesn't turn into anything`);
+      this.needs = [game.recipe({ res: def.decay, amount: 1 })];
+      this.makes = [game.recipe({ res: fade.into, amount: fade.yield ?? 1, byproduct: true })];
+    }
     this.parts = (def.parts ?? []).map((p) => ({ id: p.id, name: p.name, icon: p.icon, color: p.color }));
     this.shares = (def.parts ?? []).map((p) => p.start);
     (def.parts ?? []).forEach((p, i) => {
@@ -302,8 +348,20 @@ export class Converter {
   }
 
   get id() { return this.def.id; }
-  /** Can't be switched off: Sleep, Wake up and nature. */
-  get unstoppable() { return !!this.def.unstoppable || !!this.def.nature; }
+  /** Can't be switched off: Sleep, Wake up, nature and decay. */
+  get unstoppable() { return !!this.def.unstoppable || !!this.def.nature || !!this.def.decay; }
+
+  /** A decay node (see ConverterDef.decay): the resource that rots, or null. */
+  get decaying(): Resource | null {
+    return this.def.decay ? this.needs[0].resource : null;
+  }
+
+  /** Decay nodes: the share of the stock that rots per second now (0 while it doesn't). */
+  decayRate(): number {
+    const r = this.decaying;
+    if (!r) return 0;
+    return r.def.fade!.awakeOnly && this.game.asleep() ? 0 : r.fadeRate;
+  }
   get nature() { return !!this.def.nature; }
   get stopped() { return this.state === 'stopped'; }
   /** Not built yet (its upgrade isn't bought). */
@@ -324,14 +382,54 @@ export class Converter {
 
   // ------------------------------------------------ amounts
 
-  /** How much a line is scaled by the player's settings: its part's share and the fuel amount. */
+  /**
+   * How much a line is scaled: its part's share and the fuel amount the player
+   * set, the fuel there is (Slumber), and how deep the node works (Stress).
+   * The fuel line itself only follows the fuel there is.
+   */
   lineScale(r: Recipe): number {
-    return (r.part !== null ? this.shares[r.part] : 1) * (this.throttle ?? 1);
+    const set = (r.part !== null ? this.shares[r.part] : 1) * (this.throttle ?? 1);
+    const fuel = this.fuelScale();
+    return r.fuel !== null ? set * fuel : set * fuel * this.depthFactor();
+  }
+
+  /** The fuel line (Slumber for the dream phases), if the node has one. */
+  get fuelLine(): Recipe | undefined {
+    return this.needs.find((r) => r.fuel !== null);
+  }
+
+  /**
+   * How much of its recipe a cycle does with the fuel there is now: 1 = as
+   * written, up to the fuel line's limit (×8: houses give more Slumber).
+   * 1 while there's too little to start (the recipe is shown as written then).
+   */
+  fuelScale(): number {
+    const f = this.fuelLine;
+    if (!f || f.amount <= 0 || f.resource.amount < f.amount * FUEL_MIN - EPS) return 1;
+    return Math.min(f.fuel!, f.resource.amount / f.amount);
+  }
+
+  /** States of mind that change this node now, with their factor (see EffectDef). */
+  effectFactors(mode?: EffectDef['mode']): { def: EffectDef; resource: Resource; value: number }[] {
+    return this.effects
+      .filter((e) => !mode || e.def.mode === mode)
+      .map((e) => ({ ...e, value: Math.max(0.01, piecewise(e.def.curve, e.resource.amount)) }));
+  }
+
+  /** The share of the node that works now (Stress makes the deep sleep shallower). */
+  depthFactor(): number {
+    return this.effectFactors('depth').reduce((p, e) => p * e.value, 1);
+  }
+
+  /** States of mind that multiply the main outputs (Insomnia on the journal). */
+  outputEffect(): number {
+    return this.effectFactors('output').reduce((p, e) => p * e.value, 1);
   }
 
   /** What a need line uses per cycle with the current settings. */
   inAmount(r: Recipe): number {
-    return r.amount * this.lineScale(r) * (r.protects ? r.resource.useMult : 1);
+    if (this.def.decay) return r.resource.amount * this.decayRate(); // what rots per second now
+    return r.amount * this.lineScale(r) * (r.protects ? r.resource.useMult : 1) * r.perFactor();
   }
 
   /** The minimum stock of the growth resource (this node's atLeast for it). */
@@ -364,6 +462,11 @@ export class Converter {
   /** Uses up something that only works while awake (Stamina): manual work. */
   get needsAwake(): boolean {
     return this.needs.some((r) => r.amount > 0 && !r.optional && r.resource.def.awake);
+  }
+
+  /** Needs something that's only there while you sleep (Slumber): a dream node, it rests while you're awake. */
+  get needsAsleep(): boolean {
+    return this.needs.some((r) => !!r.resource.def.asleep);
   }
 
   /** Makes or uses the dream resource (Sleep, Wake up): while it works, you're asleep. */
@@ -407,9 +510,9 @@ export class Converter {
     return (this.slowedByInjury ? this.game.injurySpeed() : 1) * this.boostSpeed();
   }
 
-  /** Everything that multiplies the main outputs right now, except pace. */
+  /** Everything that multiplies the main outputs right now, except pace (and the fuel, see lineScale). */
   outputFactor(): number {
-    return this.growthFactor() * this.workFactor() * this.boostOutput();
+    return this.growthFactor() * this.workFactor() * this.boostOutput() * this.outputEffect();
   }
 
   /**
@@ -446,14 +549,16 @@ export class Converter {
    * Protected lines (Injuries) depend on the Clothes there are now.
    */
   output(r: Recipe, pace = this.pace): number {
+    if (this.def.decay) return this.inAmount(this.needs[0]) * r.amount; // what it turns into per second
     if (r.worn !== null) return this.protectedAmount(r, this.protection());
-    const base = r.amount * this.lineScale(r);
+    const base = r.amount * this.lineScale(r) * r.refillFactor() * r.perFactor();
     if (r.byproduct) return base;
     return base * this.outputFactor() * paceEfficiency(pace);
   }
 
   /** Seconds one cycle takes at a pace (and at the current speed: Injuries, fire). */
   cycleSeconds(pace = this.pace): number {
+    if (this.def.decay) return 1; // its amounts are per second
     return this.cycleTicks / (pace * this.speed()) / TICKS_PER_SECOND;
   }
 
@@ -489,6 +594,7 @@ export class Converter {
     if (r.heat) return r.heatOk();
     if (r.optional) return true;
     const res = r.resource;
+    if (r.fuel !== null) return res.amount >= r.amount * FUEL_MIN - EPS;
     // A rule's minimum must still be there after this node took its share
     // (Forester: Wood cutting never cuts the Plant below the Forest's 50).
     const min = r.guard ? r.minStock + this.ownUse(res) : r.minStock;
@@ -503,15 +609,18 @@ export class Converter {
   lineHolds(r: Recipe, took = 0): boolean {
     if (r.guard && !r.guard.enabled) return true;
     if (r.heat) return r.heatOk();
-    if (r.optional) return true;
+    if (r.optional || r.atStart) return true;
     const res = r.resource;
     return res.amount + took >= r.minStock - EPS && res.amount + res.pending <= r.maxStock + EPS;
   }
 
-  /** Not discovered yet: some input has never been in stock (or it isn't built). */
+  /** Not discovered yet: some input has never been in stock (or it isn't built). Dream nodes: after the first night. */
   staysHidden(): boolean {
     if (this.locked) return true;
-    if (this.def.unstoppable) return false;
+    if (this.def.decay) return this.needs[0].resource.amount <= 0;
+    // Dream nodes: once you've slept (there's Slumber).
+    if (this.needs.some((r) => r.resource.def.asleep && r.resource.amount <= 0)) return true;
+    if (this.def.unstoppable && !this.needsAsleep) return false;
     const inputs = this.needs.filter((r) => !r.heat && !r.optional && (r.amount > 0 || r.atLeast > 0));
     return inputs.some((r) => r.resource.amount <= 0);
   }
@@ -521,22 +630,34 @@ export class Converter {
     return this.needsAwake && this.game.asleep();
   }
 
-  private sleepBlocks(r: Recipe, sleeping: boolean): boolean {
-    return sleeping && r.amount > 0 && !r.optional && !!r.resource.def.awake;
+  /** A dream node while you're awake: it waits for the night. */
+  get waitingForNight(): boolean {
+    return this.needsAsleep && !this.game.asleep();
+  }
+
+  /** Not its time: manual work while you sleep, dreams while you're awake. */
+  get offShift(): boolean {
+    return this.sleeping || this.waitingForNight;
+  }
+
+  /** A line that can't be used now because it's not its time (Stamina at night, Slumber by day). */
+  private shiftBlocks(r: Recipe, sleeping: boolean, awake: boolean): boolean {
+    if (sleeping && r.amount > 0 && !r.optional && r.resource.def.awake) return true;
+    return awake && !!r.resource.def.asleep;
   }
 
   /** Recipe lines (and rules) that keep a new cycle from starting. */
   blockingNeeds(): Recipe[] {
-    const sleeping = this.sleeping;
-    return [...this.needs, ...this.guards].filter((r) => !this.lineOk(r) || this.sleepBlocks(r, sleeping));
+    const [sleeping, awake] = [this.sleeping, this.waitingForNight];
+    return [...this.needs, ...this.guards].filter((r) => !this.lineOk(r) || this.shiftBlocks(r, sleeping, awake));
   }
 
   /** Recipe lines (and rules) that interrupt the running cycle (Stamina while you sleep, broken conditions). */
   interruptingNeeds(): Recipe[] {
-    const sleeping = this.sleeping;
+    const [sleeping, awake] = [this.sleeping, this.waitingForNight];
     const took = this.cycle?.took ?? [];
     return [
-      ...this.needs.filter((r, i) => !this.lineHolds(r, took[i] ?? 0) || this.sleepBlocks(r, sleeping)),
+      ...this.needs.filter((r, i) => !this.lineHolds(r, took[i] ?? 0) || this.shiftBlocks(r, sleeping, awake)),
       ...this.guards.filter((r) => !this.lineHolds(r)),
     ];
   }
@@ -575,12 +696,18 @@ export class Converter {
    * 2. run: the cycle advances every tick (faster or slower with the pace).
    *    Conditions (minimum / maximum stocks, fire range) are checked every tick,
    *    and nodes that use Stamina can't work while you sleep: then it's
-   *    'interrupted' and goes on later. (A cycle that took nothing is dropped.)
+   *    'interrupted' (or 'resting', when it's not its time) and goes on later.
+   *    (A cycle that took nothing is dropped, and so is Sleep's when you wake up.)
    * 3. end: put out the outputs if they fit in storage, else wait ('full').
    *    Byproducts, and Sleep / Wake up / nature, never wait: they fill up to the limit.
    * Leftover time starts the next cycle, so a fast pace can do several per tick.
    */
   update(): void {
+    if (this.def.decay) {
+      // Only shows the fade (Game.fadeAndRegen does the rotting): running while something rots.
+      this.state = this.inAmount(this.needs[0]) > EPS ? 'ok' : 'noInput';
+      return;
+    }
     if (this.state === 'stopped' || this.locked) return;
     let time = 1; // ticks of work left in this tick
     for (let guard = 0; guard < 1000; guard++) {
@@ -591,11 +718,13 @@ export class Converter {
       if (cycle.progress < 1) {
         if (time <= EPS) return;
         if (this.interruptingNeeds().length > 0) {
-          if (cycle.took.every((t) => t <= 0)) {
-            this.cycle = null; // nothing was taken: nothing to keep
-            this.state = 'noInput';
+          const off = this.offShift;
+          // Nothing was taken, or it's Sleep (waking up ends the night): nothing to keep.
+          if (cycle.took.every((t) => t <= 0) || this.dreams) {
+            this.cycle = null;
+            this.state = off ? 'resting' : 'noInput';
           } else {
-            this.state = 'interrupted';
+            this.state = off ? 'resting' : 'interrupted';
           }
           return;
         }
@@ -621,7 +750,11 @@ export class Converter {
   }
 
   private startCycle(): boolean {
-    if (this.sleeping || this.blockingNeeds().length > 0) {
+    if (this.offShift) {
+      this.state = 'resting';
+      return false;
+    }
+    if (this.blockingNeeds().length > 0) {
       this.state = 'noInput';
       return false;
     }
@@ -630,12 +763,12 @@ export class Converter {
     const took = this.needs.map((r) => (r.heat || r.amount <= 0 ? 0 : r.optional ? this.optionalTake(r) : this.inAmount(r)));
     const protection = this.protection(took);
     const out = this.makes.map((r) =>
-      r.worn !== null ? this.protectedAmount(r, protection) : r.amount * this.lineScale(r) * (r.byproduct ? 1 : factor),
+      r.worn !== null ? this.protectedAmount(r, protection) : r.amount * this.lineScale(r) * r.refillFactor() * r.perFactor() * (r.byproduct ? 1 : factor),
     );
     const extra: Record<string, number> = {};
     this.needs.forEach((r, i) => {
       if (took[i] <= 0) return;
-      r.resource.take(took[i]);
+      r.resource.take(took[i], !r.optional);
       if (r.yields) extra[r.yields.resource.id] = (extra[r.yields.resource.id] ?? 0) + took[i] * r.yields.amount;
     });
     this.cycle = { progress: 0, pace: this.pace, outPace: this.pace, out, took, extra };
@@ -665,7 +798,10 @@ export class Converter {
   }
 
   private addFlow(c: Cycle, share: number): void {
-    this.needs.forEach((r, i) => (r.resource.flow -= c.took[i] * share));
+    this.needs.forEach((r, i) => {
+      r.resource.flow -= c.took[i] * share;
+      if (!r.optional) for (const s of r.resource.spentInto) s.resource.flow += c.took[i] * share * s.amount;
+    });
     this.makes.forEach((r, i) => (r.resource.flow += c.out[i] * (r.byproduct ? 1 : paceEfficiency(c.outPace)) * share));
     for (const [id, amount] of Object.entries(c.extra)) this.game.resource(id).flow += amount * share;
   }
@@ -681,8 +817,12 @@ export interface Cost {
 export interface RecipeEffect {
   kind: 'need' | 'make';
   resource: Resource;
-  before: { amount: number; atLeast: number; worn: number | null };
-  after: { amount: number; atLeast: number; worn: number | null };
+  before: { amount: number; atLeast: number; worn: number | null; yields: number | null };
+  after: { amount: number; atLeast: number; worn: number | null; yields: number | null };
+  /** What one unit taken gives (optional lines with `yields`), or null. */
+  yields: Resource | null;
+  /** The node part (Field crop) the line belongs to, or null. */
+  part: string | null;
 }
 
 export interface CapacityEffect {
@@ -721,6 +861,8 @@ function applyRecipes(mode: 'by' | 'to', current: Recipe[], changes: Recipe[]): 
         r.amount += ch.amount;
         r.atLeast += ch.atLeast;
         if (ch.worn !== null) r.worn = Math.max(0, (r.worn ?? r.amount) + ch.worn);
+        // A new object: clones share the old one (see Upgrade.effects).
+        if (ch.yields && r.yields) r.yields = { resource: r.yields.resource, amount: Math.max(0, r.yields.amount + ch.yields.amount) };
         // Keep atMost unless the delta sets one.
         if (ch.atMost !== Infinity) r.atMost = ch.atMost;
         if (r.amount < 0) r.amount = 0;
@@ -822,12 +964,15 @@ export class Upgrade {
         applyRecipes(ch.mode, after, changes);
         current.forEach((r, i) => {
           const a = after[i];
-          if (a.amount !== r.amount || a.atLeast !== r.atLeast || a.worn !== r.worn) {
+          const [y0, y1] = [r.yields?.amount ?? null, a.yields?.amount ?? null];
+          if (a.amount !== r.amount || a.atLeast !== r.atLeast || a.worn !== r.worn || y0 !== y1) {
             result.recipes.push({
               kind,
               resource: r.resource,
-              before: { amount: r.amount, atLeast: r.atLeast, worn: r.worn },
-              after: { amount: a.amount, atLeast: a.atLeast, worn: a.worn },
+              before: { amount: r.amount, atLeast: r.atLeast, worn: r.worn, yields: y0 },
+              after: { amount: a.amount, atLeast: a.atLeast, worn: a.worn, yields: y1 },
+              yields: r.yields?.resource ?? null,
+              part: r.part !== null ? (ch.converter.parts[r.part]?.name ?? null) : null,
             });
           }
         });
@@ -882,6 +1027,8 @@ export class Game {
   readonly research: Upgrade[];
   /** Upgrades shown in the Storage panel (more room for resources). */
   readonly storage: Upgrade[];
+  /** Upgrades shown in the Dreams panel (paid with Moonstone). */
+  readonly dream: Upgrade[];
   /** Fire temperatures. */
   readonly fires: Resource[];
   /** Converters the player has seen (once discovered, they stay visible). */
@@ -894,6 +1041,8 @@ export class Game {
   /** What tells whether you're asleep (see asleep()). */
   private readonly dreamResources: Resource[];
   private readonly dreamNodes: Converter[];
+  /** Decay nodes by the resource they show rotting: their output line is how much of it turns into what (upgrades change it). */
+  private readonly decayNodes = new Map<string, Converter>();
 
   private resourceMap = new Map<string, Resource>();
   private converterMap = new Map<string, Converter>();
@@ -926,8 +1075,16 @@ export class Game {
     this.buildings = this.upgrades.filter((u) => u.def.section && panelOf(u) === 'build');
     this.research = this.upgrades.filter((u) => u.def.section && panelOf(u) === 'research');
     this.storage = this.upgrades.filter((u) => u.def.section && panelOf(u) === 'storage');
+    this.dream = this.upgrades.filter((u) => u.def.section && panelOf(u) === 'dream');
     this.dreamResources = this.resources.filter((r) => r.def.dream);
     this.dreamNodes = this.converters.filter((c) => c.dreams);
+    for (const c of this.converters) if (c.decaying) this.decayNodes.set(c.decaying.id, c);
+    for (const r of this.resources) {
+      r.spentInto = (r.def.spent ?? []).map((s) => ({ resource: this.resource(s.res), amount: s.amount }));
+    }
+    for (const e of data.effects ?? []) {
+      for (const id of e.nodes) this.converter(id).effects.push({ def: e, resource: this.resource(e.res) });
+    }
 
     this.updateDiscovery();
   }
@@ -963,6 +1120,10 @@ export class Game {
     r.ofMax = !!def.ofMax;
     r.protects = !!def.protects;
     r.worn = def.worn ?? null;
+    r.fuel = def.fuel ?? null;
+    r.atStart = !!def.atStart;
+    r.refill = !!def.refill;
+    r.per = def.per ? this.resource(def.per) : null;
     return r;
   }
 
@@ -996,7 +1157,8 @@ export class Game {
         r.flow -= lost;
         if (f.into) {
           const into = this.resource(f.into);
-          const gained = lost * (f.yield ?? 1);
+          // (A decay node's output line is the yield: its upgrades raise it.)
+          const gained = lost * (this.decayNodes.get(r.id)?.makes[0].amount ?? f.yield ?? 1);
           into.give(gained);
           into.flow += gained;
         }
@@ -1197,6 +1359,10 @@ export class Game {
     const h = this.healthDef;
     // Health, Productivity and everything Health is made of: from the start.
     if (h && (r.id === h.res || r.id === h.productivity.res || h.parts.some((p) => p.res === r.id))) return true;
+    // What's only there at night (Slumber): once a dream node is discovered.
+    if (r.def.asleep) return this.converters.some((c) => this.discovered.has(c.id) && c.needs.some((n) => n.resource === r));
+    // What spending something leaves (Tiredness): with what's spent.
+    if (this.resources.some((src) => src.spentInto.some((s) => s.resource === r) && this.isResourceVisible(src))) return true;
     const madeBy = (c: Converter) =>
       c.makes.some((m) => m.resource === r) || c.needs.some((n) => n.yields?.resource === r);
     if (this.converters.some((c) => this.discovered.has(c.id) && madeBy(c))) return true;

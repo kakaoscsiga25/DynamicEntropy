@@ -7,15 +7,33 @@
     return r.ofMax ? `${Math.round(value * 100)}%` : num(value);
   }
 
+  /**
+   * A condition on Dreaming that only says whether you're awake (it's 0) or
+   * asleep (above 0): shown as a word, not as "=0" (which reads like a value).
+   */
+  export function sleepState(r: Recipe): 'awake' | 'asleep' | null {
+    if (!r.resource.def.dream || r.heat || r.amount > 0 || r.optional) return null;
+    if (r.atMost === 0 && r.atLeast === 0) return 'awake';
+    if (r.atMost === Infinity && r.atLeast > 0 && r.atLeast <= 1) return 'asleep';
+    return null;
+  }
+
   /** Human readable explanation of a recipe line (used for tooltips and the details panel). */
   export function recipeText(r: Recipe, side: 'in' | 'out', amount = r.amount): string {
     const name = r.resource.name;
-    if (side === 'out') return `${name}: makes ${num(amount)} per cycle${r.byproduct ? ' (side product, never waits for room)' : ''}`;
+    const per = r.per ? ` (${num(r.amount)} per ${r.per.name.toLowerCase()})` : '';
+    if (side === 'out') {
+      const refill = r.refill ? ', the less the fuller it is' : '';
+      return `${name}: makes ${num(amount)} per cycle${per}${refill}${r.byproduct ? ' (side product, never waits for room)' : ''}`;
+    }
+    const sleep = sleepState(r);
+    if (sleep === 'awake') return `Only while you're awake (${name} is 0)`;
+    if (sleep === 'asleep') return `Only while you sleep (${name} above 0)`;
     switch (r.kind) {
       case 'consume':
         return r.atLeast > r.amount
-          ? `${name}: uses ${num(amount)} per cycle, only while stock is at least ${num(r.atLeast)}`
-          : `${name}: uses ${num(amount)} per cycle`;
+          ? `${name}: uses ${num(amount)} per cycle${per}, only while stock is at least ${num(r.atLeast)}`
+          : `${name}: uses ${num(amount)} per cycle${per}`;
       case 'optional': {
         const extra = r.atLeast > 0 ? ` above ${num(r.atLeast)}` : '';
         const gives = r.yields ? `, each gives ${num(r.yields.amount)} ${r.yields.resource.name}` : '';
@@ -23,8 +41,12 @@
       }
       case 'catalyst':
         return `${name}: needs at least ${limitText(r, r.atLeast)} in stock (not used up)`;
-      case 'condition':
-        return r.atMost === 0 ? `Only while ${name} is 0` : `Only while ${name} is at most ${limitText(r, r.atMost)}`;
+      case 'condition': {
+        const when = r.atStart ? ' (when a cycle starts: a started one finishes)' : '';
+        if (r.atMost === 0) return `Only while ${name} is 0${when}`;
+        if (r.atLeast > 0) return `Only while ${name} is ${limitText(r, r.atLeast)}–${limitText(r, r.atMost)}${when}`;
+        return `Only while ${name} is at most ${limitText(r, r.atMost)}${when}`;
+      }
       case 'heat':
         return `Needs a fire at ${num(r.atLeast)}–${num(r.atMost)}° (any fire will do)`;
       default:
@@ -42,6 +64,8 @@
     bad = false,
     full = false,
     value,
+    avail,
+    note,
   }: {
     recipe: Recipe;
     side: 'in' | 'out';
@@ -49,15 +73,31 @@
     full?: boolean;
     /** Current amount when it differs from the recipe (growth, pace). One decimal (two below 1). */
     value?: number;
+    /**
+     * Is it there now? Optional inputs: is some taken now (green) or not (grey).
+     * Stock needs (catalyst, condition, fire): met (green) or not (red). Undefined: not shown.
+     */
+    avail?: boolean;
+    /** A tooltip instead of the recipe's own text (decay nodes). */
+    note?: string;
   } = $props();
 
   const kind = $derived(side === 'out' ? 'out' : recipe.kind);
+  /** Must be in stock / in range, but isn't used up: shown in the strip at the bottom of the card. */
+  const gate = $derived(kind === 'catalyst' || kind === 'condition' || kind === 'heat');
+  const sleep = $derived(side === 'in' ? sleepState(recipe) : null);
   const id = $derived(recipe.resource.id);
   /** Heat lines: the fire in range (or the first one). */
   const heatRes = $derived.by(() => {
     ui.frame;
     return recipe.heat?.find((r) => r.amount >= recipe.atLeast && r.amount <= recipe.atMost) ?? recipe.resource;
   });
+
+  function availText(a: boolean | undefined): string {
+    if (a === undefined) return '';
+    if (kind === 'optional') return a ? ' · some is taken now' : ' · none taken now (there is none, or no room for what it gives)';
+    return a ? ' · OK now' : ' · not now';
+  }
 
   function onClick(e: MouseEvent) {
     e.stopPropagation(); // don't also select the node
@@ -69,20 +109,27 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <span
     class="chip {kind}"
+    class:gate
     class:bad
     class:full
+    class:have={avail === true}
+    class:lack={avail === false}
     style="--c: {recipe.resource.def.color}"
-    title="{recipeText(recipe, side, value ?? recipe.amount)} · click for details"
+    title="{note ?? recipeText(recipe, side, value ?? recipe.amount)}{availText(avail)} · click for details"
     role="button"
     tabindex="-1"
     onclick={onClick}
     onpointerenter={() => (ui.hoverResource = kind === 'heat' ? heatRes.id : id)}
     onpointerleave={() => ui.hoverResource === (kind === 'heat' ? heatRes.id : id) && (ui.hoverResource = null)}
   >
-    <span class="icon">{kind === 'heat' ? heatRes.def.icon : recipe.resource.def.icon}</span>
+    <span class="icon">{kind === 'heat' ? heatRes.def.icon : sleep === 'awake' ? '☀️' : recipe.resource.def.icon}</span>
     <span class="val">
-      {#if kind === 'catalyst'}
+      {#if sleep}
+        <span class="word">{sleep}</span>
+      {:else if kind === 'catalyst'}
         <span class="op">≥</span>{limitText(recipe, recipe.atLeast)}
+      {:else if kind === 'condition' && recipe.atLeast > 0}
+        <span class="range">{limitText(recipe, recipe.atLeast)}–{limitText(recipe, recipe.atMost)}</span>
       {:else if kind === 'condition'}
         <span class="op">{recipe.atMost === 0 ? '=' : '≤'}</span>{limitText(recipe, recipe.atMost)}
       {:else if kind === 'heat'}
@@ -166,6 +213,38 @@
   .range {
     font-size: 11px;
     letter-spacing: -0.02em;
+  }
+  .word {
+    font-size: 11px;
+    font-weight: 600;
+  }
+  /* Stock needs (bottom strip of the card): only as wide as their text. */
+  .gate {
+    width: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    gap: 5px;
+  }
+  /* Is it there now? Green: yes. Optional inputs: grey when there's none to take
+     (they never hold the node up). Stock needs: red when not met (the node can't start). */
+  .have {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--ok) 75%, transparent);
+    background: color-mix(in srgb, var(--ok) 16%, transparent);
+  }
+  .optional.lack {
+    color: var(--muted);
+    border-color: color-mix(in srgb, var(--st-off) 70%, transparent);
+    background: transparent;
+  }
+  .optional.lack .icon {
+    filter: grayscale(1);
+    opacity: 0.6;
+  }
+  .gate.lack {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--bad) 80%, transparent);
+    background: color-mix(in srgb, var(--bad) 13%, transparent);
   }
   .bad {
     border-color: var(--bad);

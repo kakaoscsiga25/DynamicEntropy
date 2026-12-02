@@ -23,6 +23,7 @@
   --st-run: #4cd06d; /* running */
   --st-int: #b5d64a; /* interrupted (asleep, a condition broke): goes on later */
   --st-full: #ff9a3c; /* done, waiting for room in storage */
+  --st-rest: #9a7cff; /* resting: not its time (manual work at night, dreams by day) */
   --st-off: #7c829f; /* stopped by the player */
 
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Color Emoji', sans-serif;
@@ -52,6 +53,7 @@ button {
 .state-ok { --state: var(--st-run); }
 .state-interrupted { --state: var(--st-int); }
 .state-full { --state: var(--st-full); }
+.state-resting { --state: var(--st-rest); }
 .state-stopped { --state: var(--st-off); }
 
 :focus-visible {

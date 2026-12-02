@@ -8,7 +8,13 @@
       build: game.buildings.filter((u) => u.isBuyable()).length,
       research: game.research.filter((u) => u.isBuyable()).length,
       storage: game.storage.filter((u) => u.isBuyable()).length,
+      dream: game.dream.filter((u) => u.isBuyable()).length,
     };
+  });
+  /** The Dreams panel shows up after the first night (when the dream islands are found). */
+  const dreamsSeen = $derived.by(() => {
+    ui.frame;
+    return game.converters.some((c) => c.needsAsleep && game.discovered.has(c.id)) || game.dream.some((u) => u.bought);
   });
   /** Research shows up once the dream journal (where Insight comes from) is discovered. */
   const researchSeen = $derived.by(() => {
@@ -44,6 +50,12 @@
       📦 <span class="long">Storage</span>
       {#if buyable.storage > 0}<span class="count">{buyable.storage}</span>{/if}
     </button>
+    {#if dreamsSeen}
+      <button class="build" class:active={ui.panel === 'dream'} onclick={() => togglePanel('dream')} title="Dreams: paid with Moonstone, which only your dreams make">
+        🌙 <span class="long">Dreams</span>
+        {#if buyable.dream > 0}<span class="count">{buyable.dream}</span>{/if}
+      </button>
+    {/if}
     {#if researchSeen}
       <button class="build" class:active={ui.panel === 'research'} onclick={() => togglePanel('research')} title="Research: paid with Insight from your dream journal">
         💡 <span class="long">Research</span>

@@ -26,6 +26,18 @@ export interface RecipeDef {
   /** Optional needs only: every unit taken gives this much of another resource when the cycle ends. */
   yields?: { res: string; amount: number };
   /**
+   * Fuel (Slumber for the dream phases): the node takes what's there, up to
+   * `fuel` times `amount`, and every other line of the node grows or shrinks
+   * with it (`amount` of fuel = the recipe as written). Needs some to start.
+   */
+  fuel?: number;
+  /**
+   * A condition that's only checked when a cycle starts (a started cycle
+   * finishes even if it fails later): the dream phases, so a cycle that
+   * started at the end of a phase isn't cut off by the next one.
+   */
+  atStart?: boolean;
+  /**
    * Optional needs only: worn for protection (Clothes). The node takes it if there
    * is some; the share it could wear lowers its `worn` outputs (Injuries).
    */
@@ -35,6 +47,18 @@ export interface RecipeDef {
    * all the Clothes it asks for). `amount` is what it makes without protection.
    */
   worn?: number;
+  /**
+   * Makes only: gives back what's missing. `amount` is what it makes into an
+   * empty stock; the fuller the stock, the less (× 1 − stock / limit). Fallow
+   * land restores worn-out Soil quickly, nearly full Soil slowly, so the Soil
+   * settles where it gives back what the crops use (a bigger fallow share: higher).
+   */
+  refill?: boolean;
+  /**
+   * The amount is per unit of this stock (Flock: hay eaten and manure made
+   * per sheep): a bigger flock eats and makes more.
+   */
+  per?: string;
 }
 
 /** A resource loses a share of its stock every second ("fades", the game's entropy). */
@@ -52,6 +76,8 @@ export interface FadeDef {
 export interface ResourceDef {
   id: string;
   name: string;
+  /** A shorter name where room is tight (the resource panel), if the name doesn't fit. */
+  short?: string;
   start?: number;
   max: number;
   icon: string;
@@ -64,6 +90,14 @@ export interface ResourceDef {
   hub?: boolean;
   /** Only usable while awake: nodes that use it up pause while you're asleep (Stamina). */
   awake?: boolean;
+  /** Only there while you sleep: nodes that need it rest while you're awake (Slumber, the dream nodes). */
+  asleep?: boolean;
+  /** Using it up adds this much of other resources per unit (Stamina spent → Tiredness, Stress). */
+  spent?: CostDef[];
+  /** Something you want less of (Stress, Gloom...): upgrades that take more of it are better. */
+  bad?: boolean;
+  /** Visual only: colored ranges on its bar (the phases of the night on Dreaming). */
+  bands?: BandDef[];
   /**
    * The dream resource: you're asleep while you have any of it, and while a node
    * that makes or uses it is working (Sleep, Wake up).
@@ -79,6 +113,16 @@ export interface ResourceDef {
 export interface RegionDef {
   id: string;
   name: string;
+  color: string;
+  /** A dream island: on the left side of the map, its nodes work while you sleep. */
+  dream?: boolean;
+}
+
+/** A colored range on a resource's bar. */
+export interface BandDef {
+  from: number;
+  to: number;
+  label: string;
   color: string;
 }
 
@@ -124,6 +168,16 @@ export interface PartDef {
   makes?: RecipeDef[];
 }
 
+/** Texts for a node split between parts. */
+export interface SplitDef {
+  /** Section title in the details ("Crops"). */
+  title: string;
+  /** What the bar splits ("the field"), as in "40% of the field". */
+  of: string;
+  /** One or two sentences under the bar. */
+  text: string;
+}
+
 /** A node that works better by a fire: faster, or makes more (any fire in the range will do). */
 export interface BoostDef {
   heat: [number, number];
@@ -159,6 +213,14 @@ export interface ConverterDef {
    * the mine). Shown once all of its resources have been seen.
    */
   nature?: boolean;
+  /**
+   * Shows a resource that turns into another one by itself (its `fade` with
+   * `into`: fruit rotting into compost) as a node on the map. It doesn't do
+   * anything itself (the fade does, slowed by upgrades like the Cellar): its
+   * recipe is that resource (what rots per second) → what it turns into, so
+   * there are no hidden converters. Leave needs / makes empty.
+   */
+  decay?: string;
   /** Not there until this upgrade is bought (e.g. the second fireplace). */
   requires?: string;
   /**
@@ -173,6 +235,8 @@ export interface ConverterDef {
   boost?: BoostDef;
   throttle?: ThrottleDef;
   parts?: PartDef[];
+  /** How the parts are explained in the details panel (the Field's crops, the dream phases). */
+  split?: SplitDef;
   wear?: WearDef;
   needs: RecipeDef[];
   makes: RecipeDef[];
@@ -261,8 +325,11 @@ export interface SectionDef {
   name: string;
   /** One sentence under the section title. */
   intro?: string;
-  /** Which top-bar panel lists it: Build (default), Research (paid with Insight) or Storage (more room). */
-  panel?: 'build' | 'research' | 'storage';
+  /**
+   * Which top-bar panel lists it: Build (default), Research (paid with Insight),
+   * Storage (more room) or Dreams (paid with Moonstone, made in your dreams).
+   */
+  panel?: 'build' | 'research' | 'storage' | 'dream';
 }
 
 /**
@@ -306,6 +373,23 @@ export interface InjuryDef {
   speed: [number, number][];
 }
 
+/**
+ * A state of mind that changes how some nodes work, by its level (on straight
+ * lines between the points, like Injuries).
+ * - depth: the whole node works at this share (inputs and outputs, not its fuel):
+ *   Stress makes the deep sleep shallower.
+ * - output: only its main outputs are multiplied (Insomnia: the journal makes
+ *   less Insight from the same fragments).
+ */
+export interface EffectDef {
+  res: string;
+  nodes: string[];
+  mode: 'depth' | 'output';
+  curve: [number, number][];
+  /** Shown in the node details ("Stress: shallower sleep"). */
+  label: string;
+}
+
 export interface GameData {
   resources: ResourceDef[];
   regions: RegionDef[];
@@ -315,4 +399,5 @@ export interface GameData {
   sections: SectionDef[];
   health?: HealthDef;
   injury?: InjuryDef;
+  effects?: EffectDef[];
 }

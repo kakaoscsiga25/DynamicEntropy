@@ -39,12 +39,29 @@
     }
     return discoveredCache;
   });
+  const dreamRegions = new Set(game.data.regions.filter((r) => r.dream).map((r) => r.id));
   const boxes = $derived(
     regionBoxes(game, discovered).map((b) => ({
       ...b,
+      dream: dreamRegions.has(b.id),
       stoppable: discovered.filter((c) => c.def.region === b.id && !c.unstoppable).length,
     })),
   );
+  /** The night sky behind the dream islands (the left side of the map), or null before the first night. */
+  const sky = $derived.by(() => {
+    const dream = boxes.filter((b) => b.dream);
+    if (dream.length === 0) return null;
+    const pad = 34;
+    const x = Math.min(...dream.map((b) => b.x)) - pad;
+    const y = Math.min(...dream.map((b) => b.y)) - pad - 30;
+    const right = Math.max(...dream.map((b) => b.x + b.w)) + pad;
+    const bottom = Math.max(...dream.map((b) => b.y + b.h)) + pad;
+    return { x, y, w: right - x, h: bottom - y };
+  });
+  const asleep = $derived.by(() => {
+    ui.frame;
+    return game.asleep();
+  });
 
   // ------------------------------------------------------------ focus / highlight
 
@@ -70,7 +87,7 @@
         map.set(c.id, related || !focus.strong ? '' : 'dim');
       } else {
         const uses = c.needs.some((n) => (n.resource.id === focus.id || n.heat?.some((r) => r.id === focus.id)) && n.kind !== 'none');
-        const makes = c.makes.some((m) => m.resource.id === focus.id && m.amount > 0);
+        const makes = c.makes.some((m) => m.resource.id === focus.id && m.amount > 0) || c.needs.some((n) => n.yields?.resource.id === focus.id);
         const cls = uses && makes ? 'both' : uses ? 'consumer' : makes ? 'producer' : focus.strong ? 'dim' : 'faint';
         map.set(c.id, cls);
       }
@@ -218,9 +235,15 @@
   style="background-position: {view.x}px {view.y}px; background-size: {32 * view.k}px {32 * view.k}px"
 >
   <div class="world" class:far={view.k < FAR_ZOOM} style="transform: translate({view.x}px, {view.y}px) scale({view.k})">
+    {#if sky}
+      <div class="sky" class:night={asleep} style="left: {sky.x}px; top: {sky.y}px; width: {sky.w}px; height: {sky.h}px">
+        <span class="sky-name">🌙 While you sleep</span>
+      </div>
+    {/if}
     {#each boxes as r (r.id)}
       <div
         class="region"
+        class:dream={r.dream}
         style="left: {r.x}px; top: {r.y}px; width: {r.w}px; height: {r.h}px; --rc: {r.color}"
       >
         <div class="region-head">
@@ -311,6 +334,44 @@
     border: 1px solid color-mix(in srgb, var(--rc) 22%, transparent);
     animation: reveal 0.6s ease-out;
     transition: left 0.4s, top 0.4s, width 0.4s, height 0.4s;
+  }
+  /* The dream islands: the night side of the map. */
+  .sky {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 34px;
+    background:
+      radial-gradient(circle at 12% 18%, rgb(255 255 255 / 0.5) 0 1.2px, transparent 2px),
+      radial-gradient(circle at 63% 9%, rgb(255 255 255 / 0.4) 0 1px, transparent 1.8px),
+      radial-gradient(circle at 84% 72%, rgb(255 255 255 / 0.45) 0 1.2px, transparent 2px),
+      radial-gradient(circle at 31% 88%, rgb(255 255 255 / 0.35) 0 1px, transparent 1.8px),
+      linear-gradient(160deg, #141436, #0b0b22);
+    background-size: 260px 220px, 340px 300px, 300px 260px, 280px 340px, 100% 100%;
+    border: 1px solid color-mix(in srgb, var(--dream) 25%, transparent);
+    opacity: 0.55;
+    transition: opacity 0.8s, box-shadow 0.8s;
+  }
+  .sky.night {
+    opacity: 1;
+    box-shadow: 0 0 60px color-mix(in srgb, var(--dream) 22%, transparent);
+  }
+  .sky-name {
+    position: absolute;
+    left: 22px;
+    top: 10px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: color-mix(in srgb, var(--dream) 80%, var(--text));
+  }
+  .far .sky-name {
+    font-size: 24px;
+    top: -48px;
+  }
+  .region.dream {
+    background: color-mix(in srgb, var(--rc) 9%, transparent);
+    border-style: dashed;
   }
   .region-head {
     position: absolute;

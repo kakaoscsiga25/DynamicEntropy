@@ -1,13 +1,15 @@
 <script lang="ts">
-  // One row on a node card for hard work that hurts: the Clothes it wears (left)
-  // and the Injuries it makes per cycle (right). In clothes the Injuries are
-  // lower: then the full amount is shown struck through, next to the real one.
+  // One chip of a node card's protection row (hard work that hurts), placed by
+  // the card in its recipe table: the Clothes it wears ('gear', left: green when
+  // fully dressed, amber when only partly, grey with none) or the Injuries it
+  // makes per cycle ('hurt', right). In clothes the Injuries are lower: then the
+  // full amount is shown struck through, next to the real one.
   import type { Converter } from '../game/engine';
   import { ui, selectResource } from '../ui/session.svelte';
   import { protectLines } from '../ui/layout';
   import { fine, num } from '../ui/format';
 
-  let { conv }: { conv: Converter } = $props();
+  let { conv, part }: { conv: Converter; part: 'gear' | 'hurt' } = $props();
 
   const view = $derived.by(() => {
     ui.frame;
@@ -37,13 +39,16 @@
   }
 </script>
 
-<div class="protect" {title}>
+{#if part === 'gear'}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <span
     role="button"
     tabindex="-1"
+    {title}
     class="chip gear"
-    class:missing={view.cover < 0.999}
+    class:have={view.cover >= 0.999}
+    class:missing={view.cover < 0.999 && view.cover > 0.001}
+    class:lack={view.cover <= 0.001}
     style="--c: {view.gear.def.color}"
     onclick={(e) => open(e, view.gear.id)}
     onpointerenter={() => (ui.hoverResource = view.gear.id)}
@@ -52,11 +57,12 @@
     <span class="icon">{view.gear.def.icon}</span>
     <span class="val"><span class="op">≤</span>{fine(view.wears)}</span>
   </span>
-  <span class="arrow">→</span>
+{:else}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <span
     role="button"
     tabindex="-1"
+    {title}
     class="chip hurt"
     class:unprotected={view.cover <= 0.001}
     style="--c: {view.hurt.def.color}"
@@ -70,25 +76,19 @@
       {num(view.now)}
     </span>
   </span>
-</div>
+{/if}
 
 <style>
-  .protect {
-    display: grid;
-    grid-template-columns: 1fr 12px 1fr;
-    column-gap: 5px;
-    align-items: center;
-  }
   .chip {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 4px;
     box-sizing: border-box;
-    height: 16px;
+    height: 19px;
     padding: 0 6px 0 4px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -101,7 +101,7 @@
     background: color-mix(in srgb, var(--c) 30%, transparent);
   }
   .icon {
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1;
   }
   .op,
@@ -112,17 +112,25 @@
   s {
     margin-right: 3px;
   }
+  .gear.have {
+    border-color: color-mix(in srgb, var(--ok) 75%, transparent);
+    background: color-mix(in srgb, var(--ok) 16%, transparent);
+  }
   .gear.missing {
     border: 1px solid var(--warn);
     background: color-mix(in srgb, var(--warn) 18%, transparent);
   }
+  .gear.lack {
+    color: var(--muted);
+    border-color: color-mix(in srgb, var(--st-off) 70%, transparent);
+    background: transparent;
+  }
+  .gear.lack .icon {
+    filter: grayscale(1);
+    opacity: 0.6;
+  }
   .hurt.unprotected {
     border: 1px solid var(--bad);
     background: color-mix(in srgb, var(--bad) 22%, transparent);
-  }
-  .arrow {
-    color: var(--muted);
-    font-size: 11px;
-    text-align: center;
   }
 </style>

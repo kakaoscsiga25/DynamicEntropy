@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A top-bar panel: Build (home, workshops, gear), Research (Insight) or Storage (more room).
+  // A top-bar panel: Build (home, workshops, gear), Research (Insight), Storage (more room) or Dreams (Moonstone).
   import { game, ui, togglePanel, type PanelKind } from '../ui/session.svelte';
   import UpgradeCard from './UpgradeCard.svelte';
 
@@ -23,6 +23,11 @@
       title: '💡 Research',
       intro: 'Paid with 💡 Insight: write your dream fragments in the journal right after waking up.',
     },
+    dream: {
+      kicker: 'What your dreams build',
+      title: '🌙 Dreams',
+      intro: 'Paid with 💎 Moonstone: in your REM sleep, Building turns Stardust into Moonstone. Dream upgrades make your nights do more, and your days longer.',
+    },
   };
   const text = $derived(TEXT[panel]);
 
@@ -31,7 +36,7 @@
 
   const view = $derived.by(() => {
     ui.frame;
-    const all = panel === 'research' ? game.research : panel === 'storage' ? game.storage : game.buildings;
+    const all = { research: game.research, storage: game.storage, dream: game.dream, build: game.buildings }[panel];
     const open = all.filter((u) => !u.bought);
     return {
       sections: game.data.sections
@@ -63,7 +68,7 @@
       </div>
     </section>
   {:else}
-    <p class="intro">{panel === 'research' ? 'Everything is learned.' : 'Everything is built.'}</p>
+    <p class="intro">{panel === 'research' || panel === 'dream' ? 'Everything is learned.' : 'Everything is built.'}</p>
   {/each}
 
   {#if view.built.length}

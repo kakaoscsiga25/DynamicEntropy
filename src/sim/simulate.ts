@@ -70,6 +70,7 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
   let finishTick: number | null = null;
   let stuck = false;
   let sleeps = 0;
+  let wasWaking = false;
   let t = 0;
   let stage: string | undefined;
 
@@ -91,12 +92,15 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
       lastProgress = t;
     }
 
-    if (wakeUp?.state === 'ok') sleeps++;
+    // A night ends when Wake up starts its cycle (it runs for a whole cycle).
+    const waking = wakeUp?.state === 'ok';
+    if (waking && !wasWaking) sleeps++;
+    wasWaking = waking;
     for (const c of game.converters) {
       if (!game.discovered.has(c.id)) continue;
       let s = nodes.get(c.id);
       if (!s) {
-        s = { name: c.name, states: { ok: 0, stopped: 0, noInput: 0, full: 0, interrupted: 0 }, blockedBy: new Map() };
+        s = { name: c.name, states: { ok: 0, stopped: 0, noInput: 0, full: 0, interrupted: 0, resting: 0 }, blockedBy: new Map() };
         nodes.set(c.id, s);
       }
       s.name = c.name;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Field's crops as one bar: drag the handles between them to change the shares.
+  // A node's parts as one bar (the Field's crops, a dream phase's uses): drag the handles between them to change the shares.
   import type { Converter } from '../game/engine';
   import { ui, setShares } from '../ui/session.svelte';
 
@@ -41,13 +41,14 @@
   const pct = (x: number) => `${Math.round(x * 100)}%`;
 </script>
 
-<div class="parts" class:big role="group" aria-label="Crop shares">
+<div class="parts" class:big role="group" aria-label="{conv.name} shares">
   <div class="bar" bind:this={bar}>
     {#each conv.parts as p, i (p.id)}
       <span
         class="seg"
+        class:last={i === conv.parts.length - 1}
         style="flex: {Math.max(shares[i], 0.0001)}; --pc: {p.color}"
-        title="{p.name}: {pct(shares[i])} of the field">
+        title="{p.name}: {pct(shares[i])} of {conv.def.split?.of ?? 'it'}">
         {#if shares[i] >= (big ? 0.12 : 0.2)}<span class="lbl">{p.icon} {pct(shares[i])}</span>{/if}
       </span>
     {/each}
@@ -104,7 +105,7 @@
   .seg:first-child {
     border-radius: 6px 0 0 6px;
   }
-  .seg:nth-child(3) {
+  .seg.last {
     border-radius: 0 6px 6px 0;
   }
   .lbl {

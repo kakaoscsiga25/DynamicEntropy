@@ -1,7 +1,7 @@
 // Tests for the engine's rules, on a small made-up game (fixture.ts).
 import { describe, expect, test } from 'vitest';
 import { paceEfficiency, paceOutput, wearFactor } from '../engine.ts';
-import { CYCLE, FIXTURE_HEALTH, run, testGame } from './fixture.ts';
+import { CYCLE, FIXTURE_HEALTH, FIXTURE_MIND, run, testGame } from './fixture.ts';
 
 describe('cycles', () => {
   test('a cycle lasts 1 s (10 ticks): inputs when it starts, outputs when it ends', () => {
@@ -89,7 +89,7 @@ describe('sleep (Stamina only works while you are awake)', () => {
     run(g, CYCLE / 2);
     g.resource('dreaming').amount = 5;
     run(g, CYCLE);
-    expect(c.state).toBe('interrupted');
+    expect(c.state).toBe('resting');
     expect(c.cycle?.progress).toBeCloseTo(0.5);
     g.resource('dreaming').amount = 0;
     run(g, CYCLE / 2);
@@ -102,8 +102,103 @@ describe('sleep (Stamina only works while you are awake)', () => {
     c.start();
     g.resource('dreaming').amount = 5;
     g.tick();
-    expect(c.state).toBe('noInput');
+    expect(c.state).toBe('resting');
     expect(c.blockingNeeds().map((r) => r.resource.id)).toEqual(['stamina']);
+  });
+
+  test("spent Stamina leaves Tiredness (work and upgrades); what an optional line drains doesn't", () => {
+    const g = testGame();
+    g.converter('chop').start();
+    g.tick();
+    expect(g.resource('tiredness').amount).toBe(10);
+    g.resource('stamina').take(5, false);
+    g.tick();
+    expect(g.resource('tiredness').amount).toBe(10);
+  });
+});
+
+describe('dreams', () => {
+  test('a dream node is found with the first Slumber, rests while you are awake and works while you sleep', () => {
+    const g = testGame();
+    const d = g.converter('dream');
+    expect(g.discovered.has('dream')).toBe(false);
+    g.resource('slumber').amount = 10;
+    g.tick();
+    expect(g.discovered.has('dream')).toBe(true);
+    expect(d.state).toBe('resting');
+    expect(g.resource('slumber').amount).toBe(10);
+    g.resource('dreaming').amount = 5;
+    g.tick();
+    expect(d.state).toBe('ok');
+  });
+
+  test('fuel: it takes the Slumber there is (up to its limit), and does that much more of everything', () => {
+    const g = testGame();
+    const d = g.converter('dream');
+    g.resource('dreaming').amount = 5;
+    g.resource('stress').amount = 50;
+    g.resource('slumber').amount = 10; // 2× the 5 written
+    g.tick();
+    expect(d.cycle?.took).toEqual([10, 0, 4]);
+    run(g, CYCLE - 1);
+    expect(g.resource('memory').amount).toBeCloseTo(4);
+    g.resource('slumber').amount = 100; // at most 4×
+    g.tick();
+    expect(d.cycle?.took[0]).toBe(20);
+    expect(d.cycle?.out[0]).toBeCloseTo(8);
+  });
+
+  test("without enough fuel it can't start; the recipe is shown as written then", () => {
+    const g = testGame();
+    const d = g.converter('dream');
+    g.resource('dreaming').amount = 5;
+    g.resource('slumber').amount = 0.5;
+    g.tick();
+    expect(d.state).toBe('noInput');
+    expect(d.fuelScale()).toBe(1);
+  });
+
+  test('a condition checked only at the start lets a started cycle finish', () => {
+    const g = testGame();
+    const d = g.converter('dream');
+    g.resource('dreaming').amount = 50;
+    g.resource('slumber').amount = 5;
+    g.tick();
+    expect(d.state).toBe('ok');
+    g.resource('dreaming').amount = 60;
+    run(g, CYCLE - 1);
+    expect(g.resource('memory').amount).toBeCloseTo(2);
+    g.resource('slumber').amount = 5;
+    g.tick();
+    expect(d.state).toBe('noInput');
+  });
+
+  test('a state of mind: depth scales the whole node (not its fuel), output only the outputs', () => {
+    const g = testGame(FIXTURE_MIND);
+    g.resource('stress').amount = 100; // ×0.5
+    g.resource('dreaming').amount = 5;
+    g.resource('slumber').amount = 5;
+    g.tick();
+    const d = g.converter('dream');
+    expect(d.cycle?.took).toEqual([5, 0, 1]);
+    expect(d.cycle?.out[0]).toBeCloseTo(1);
+    g.resource('dreaming').amount = 0;
+    g.resource('stress').amount = 100; // the dream unwound a little of it
+    const gather = g.converter('gather');
+    gather.start();
+    run(g, 2);
+    expect(gather.cycle?.took[0]).toBe(5);
+    expect(gather.cycle?.out[0]).toBeCloseTo(1.5);
+  });
+
+  test('an upgrade can change what an optional input gives (yields), and shows it', () => {
+    const g = testGame();
+    const u = g.upgrade('rich_ash');
+    const fx = u.effects()[0].recipes[0];
+    expect([fx.before.yields, fx.after.yields, fx.yields?.id]).toEqual([4, 6, 'soil']);
+    expect(g.converter('field').needs[0].yields?.amount).toBe(4); // not changed by looking
+    u.apply();
+    expect(g.converter('field').needs[0].yields?.amount).toBe(6);
   });
 
   test('a condition can be a share of the limit (eat only while Stamina ≤ 50%)', () => {

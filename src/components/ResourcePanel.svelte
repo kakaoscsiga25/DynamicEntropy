@@ -41,11 +41,16 @@
 
   function row(i: number) {
     const r = game.resources[i];
+    const bands = (r.def.bands ?? []).map((b) => ({ ...b, left: b.from / r.max, width: (b.to - b.from) / r.max }));
+    /** The band the stock is in now (the phase of the night): the bar takes its color. */
+    const band = bands.find((b) => r.amount >= b.from - 1e-9 && r.amount <= b.to + 1e-9);
     return {
       id: r.id,
-      name: r.name,
+      name: r.def.short ?? r.name,
       icon: r.def.icon,
-      color: r.def.color,
+      color: band?.color ?? r.def.color,
+      bands,
+      title: bands.length ? `${r.name}: ${bands.map((b) => `${b.label} ${b.from}–${b.to}`).join(', ')}` : r.name,
       amount: whole(r.amount),
       unit: r.def.unit ?? '',
       /** Percentages (Productivity, Disease) and temperatures (°) read fine without "/100". */
@@ -72,11 +77,12 @@
           onpointerenter={() => (ui.hoverResource = r.id)}
           onpointerleave={() => ui.hoverResource === r.id && (ui.hoverResource = null)}
         >
-          <span class="icon">{r.icon}</span>
-          <span class="name">{r.name}{#if r.fades}<span class="fade" title="Fades: loses a share of its stock every second">⌛</span>{/if}</span>
-          <span class="amount"><b>{r.amount}{r.unit}</b><span class="max">{r.percent ? '' : `/${r.max}`}</span></span>
+          <!-- ⌛ in the icon's corner: it fades (keeps the name's room). -->
+          <span class="icon">{r.icon}{#if r.fades}<span class="fade" title="Fades: loses a share of its stock every second">⌛</span>{/if}</span>
+          <span class="name" title={r.title}>{r.name}</span>
+          <span class="amount"><b>{r.amount}{r.unit}</b>{#if !r.percent}<span class="max">/{r.max}</span>{/if}</span>
           <span class="bar"
-            ><span class="fill" style="width: {r.ratio * 100}%; background: {r.color}"></span>
+            >{#each r.bands as b (b.label)}<i class="band" style="left: {b.left * 100}%; width: {b.width * 100}%; background: {b.color}"></i>{/each}<span class="fill" style="width: {r.ratio * 100}%; background: {r.color}"></span>
             {#each r.marks as m}<i class="mark" style="left: {m * 100}%"></i>{/each}</span
           >
         </button>
@@ -101,7 +107,17 @@
     text-transform: uppercase;
     color: var(--muted);
   }
+  /*
+   * A group: its name across the panel, its resources side by side in as many
+   * columns as fit (two in the panel), filling a line before the next.
+   */
+  section {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    column-gap: 6px;
+  }
   h3 {
+    grid-column: 1 / -1;
     margin: 10px 4px 2px;
     font-size: 11px;
     font-weight: 600;
@@ -122,6 +138,7 @@
     column-gap: 6px;
     align-items: center;
     width: 100%;
+    min-width: 0;
     height: 25px;
     padding: 0 6px 2px;
     border: 1px solid transparent;
@@ -142,6 +159,7 @@
     border-color: var(--border);
   }
   .icon {
+    position: relative;
     font-size: 14px;
     line-height: 1;
   }
@@ -179,7 +197,15 @@
   .row.focused .bar {
     background: var(--bg);
   }
+  /* Colored ranges under the fill (the phases of the night on Dreaming). */
+  .band {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    opacity: 0.35;
+  }
   .bar .fill {
+    position: relative;
     display: block;
     height: 100%;
     transition: width 0.2s linear;
@@ -195,8 +221,10 @@
     opacity: 0.7;
   }
   .fade {
-    margin-left: 4px;
-    font-size: 9px;
-    opacity: 0.55;
+    position: absolute;
+    right: -5px;
+    bottom: -4px;
+    font-size: 8px;
+    opacity: 0.75;
   }
 </style>

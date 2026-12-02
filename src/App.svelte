@@ -62,17 +62,24 @@
     <div class="howto">
       <p class="lead">You are dreaming. Build up your dream world until you can finally <b>wake up</b>.</p>
       <ul>
-        <li><b>Nodes</b> turn resources into other resources in cycles (1 s, the bar at the bottom of the node): the inputs go in when a cycle starts, the outputs come out when it ends. Their chips show what goes in <span class="muted">→</span> what comes out.</li>
-        <li><b>Start / stop</b> a node by clicking the <b>colored strip</b> on its left side (or right-click it, or press Space when it's selected). <b>▶ all / ❚❚ all</b> next to an island's name switches the whole island.</li>
+        <li><b>Nodes</b> turn resources into other resources in cycles (1 s, the bar at the bottom of the node): the inputs go in when a cycle starts, the outputs come out when it ends. Their chips show what goes in <span class="muted">→</span> what comes out:
+          <ul>
+            <li><b>top:</b> what a cycle uses up <span class="muted">→</span> what comes out;</li>
+            <li><b>under a dotted line:</b> extras, taken if there are any, each with what it gives <span class="muted">⇢</span> on its right (🧼 ⇢ ✨ +10: soap gives more Hygiene; 👕 ⇢ less 🤕: clothes protect). Some only take (Tiredness slept off). <span class="ok">Green</span>: taken now, <span class="muted">grey</span>: not now, the node works without them;</li>
+            <li><b>the strip at the bottom:</b> what must be in stock (or in a range) for a cycle to start, but isn't used up (<span class="ok">green</span>: OK now, <span class="bad">red</span>: not now).</li>
+          </ul>
+        </li>
+        <li><b>Start / stop</b> a node with the <b>▶ / ❚❚</b> button in its top left corner (or right-click it, or press Space when it's selected). Its color, like the edge on the left, is the node's state (below). <b>∞</b> and <b>🌿</b> nodes run by themselves. <b>▶ all / ❚❚ all</b> next to an island's name switches the whole island.</li>
         <li><b>Click</b> a node to see its details and buy its <b>upgrades</b>. A glowing <span class="badge">⬆ 1</span> means you can afford one.</li>
         <li><b>Build</b> (top bar) has your home, workshops and gear, <b>Storage</b> more room for your resources. <b>Research</b> is what you learn from your dreams (paid with 💡 Insight from the journal).</li>
-        <li><b>⚡ Stamina</b> only works while you're awake: when it runs out you fall asleep, and the nodes that use it pause until you wake up. Eating bread or fish gives some too.</li>
-        <li><b>❤️ Health</b> is made of varied food (grains, vitamins, protein, calcium), clothes and staying free of <b>🤒 Disease</b> (from dirt and cold nights, cured with medicine). Food runs out slowly, so it drops unless you keep eating a bit of everything. <b>💪 Productivity</b> slowly follows Health: everything you make by hand (nodes that use Stamina) is multiplied by it. Open them in the resource list to see what's missing.</li>
-        <li><b>🤕 Injuries</b> come from hard work and slow down everything you do by hand. Work in <b>👕 clothes</b>: they wear out, but you get hurt much less (the row under a node's chips shows it). Making clothes is a good first goal.</li>
+        <li><b>⚡ Stamina</b> only works while you're awake: when it runs out you fall asleep, and the nodes that use it rest (purple) until you wake up. Eating bread or fish gives some too, but every Stamina you spend leaves <b>🥱 Tiredness</b>: a night pays back about a day's worth, the rest is sleep debt.</li>
+        <li><b>🌙 While you sleep</b> (the left side of the map) the night goes light sleep → deep sleep → REM, one island each, on <b>🌌 Slumber</b> (better houses: deeper sleep). Drag the handles on each to split it: unwind the day's <b>😣 Stress</b>, rest off Tiredness, turn memories into dreams. The <b>🔮 Visions</b> you dream become 🌙 fragments when you wake up, and <b>💎 Moonstone</b> buys dream upgrades (🌙 Dreams). Stress spoils the night: shallower sleep, Insomnia, nightmares and Gloom.</li>
+        <li><b>❤️ Health</b> is made of varied food (grains, vitamins, protein, calcium), clothes and staying free of <b>🤒 Disease</b> (from dirt and cold nights, cured with medicine). Food runs out slowly, so it drops unless you keep eating a bit of everything. <b>💪 Productivity</b> slowly follows Health: everything you make by hand (nodes that use Stamina) is multiplied by it (💪 on those nodes while it's below 100%). Open them in the resource list to see what's missing.</li>
+        <li><b>🤕 Injuries</b> come from hard work and slow down everything you do by hand (🐢 on those nodes). Work in <b>👕 clothes</b>: they wear out, but you get hurt much less (a node's extras show it). Making clothes is a good first goal.</li>
         <li><b>⌛ Things fade:</b> food rots, fires cool down, dreams are forgotten. A fading stock settles where what comes in equals what fades, so make what you need, not more.</li>
         <li><b>🔥 Fires</b> are temperatures: more wood per cycle, hotter fire. Some work needs a certain range (the chip shows it), and one fire can't be everything at once.</li>
         <li><b>Watch the marks</b> on the resource bars: they're levels that matter, like the 50 Plant the Forest needs to regrow.</li>
-        <li>A node's color tells where it is in its cycle: it can't start without its inputs <span class="sw state-noInput"></span>, then it runs <span class="sw state-ok"></span>, may get interrupted, e.g. when you fall asleep <span class="sw state-interrupted"></span>, and at the end waits until its output fits in storage <span class="sw state-full"></span>. Stopped nodes are grey <span class="sw state-stopped"></span>.</li>
+        <li>A node's color tells where it is in its cycle: it can't start without its inputs <span class="sw state-noInput"></span>, then it runs <span class="sw state-ok"></span>, may get interrupted when a condition breaks <span class="sw state-interrupted"></span>, and at the end waits until its output fits in storage <span class="sw state-full"></span>. Resting nodes wait for their time (day or night) <span class="sw state-resting"></span>. Stopped nodes are grey <span class="sw state-stopped"></span>.</li>
         <li><b>Lines</b> show resources flowing between nodes: the icon in the middle tells what flows, the arrow where. Lines of common resources (⚡ Stamina, 💧 Water, 🔥 Fire) only appear while you hover or select a node, to keep the map tidy.</li>
         <li><b>Hover a resource</b> (on the left, or any chip on a node) to light up who makes it <span class="ok">(green)</span> and who uses it <span class="bad">(red)</span>. <b>Click</b> it to see the full list, and start or stop those nodes from there.</li>
         <li><b>Drag</b> the background to move around, <b>scroll</b> or pinch to zoom.</li>
@@ -104,8 +111,10 @@
 
 <style>
   .app {
+    /* The resource panel: two columns of resources. */
+    --res-w: 420px;
     display: grid;
-    grid-template-columns: 270px 1fr;
+    grid-template-columns: var(--res-w) 1fr;
     grid-template-rows: auto 1fr;
     grid-template-areas:
       'top top'
@@ -114,7 +123,7 @@
     overflow: hidden;
   }
   .app.has-drawer {
-    grid-template-columns: 270px 1fr 370px;
+    grid-template-columns: var(--res-w) 1fr 370px;
     grid-template-areas:
       'top top top'
       'resources graph drawer';
@@ -164,6 +173,10 @@
     gap: 7px;
     font-size: 14px;
     line-height: 1.45;
+  }
+  .howto ul ul {
+    gap: 2px;
+    margin: 4px 0 0;
   }
   .lead {
     font-size: 15px;

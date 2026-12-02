@@ -11,6 +11,8 @@ const REGION_LABEL = 26;
 /** One row of a card's input or output table: lines of the same resource added up (the Field's crops). */
 export interface DisplayLine {
   recipe: Recipe;
+  /** Every recipe line added up in this row (one, or the Field's crops using the same resource). */
+  recipes: Recipe[];
   kind: RecipeKind | 'out';
   /** Per cycle with the current settings (shares, fuel, growth, Productivity, wear, pace). */
   amount: number;
@@ -28,16 +30,66 @@ export function displayLines(c: Converter, side: 'in' | 'out'): DisplayLine[] {
     const kind = side === 'out' ? 'out' : r.kind;
     if (kind === 'none' || r.protects || r.worn !== null) continue;
     const amount = side === 'in' ? c.inAmount(r) : c.output(r);
-    const same = out.find((d) => d.recipe.resource === r.resource && d.kind === kind && kind !== 'heat' && d.recipe.byproduct === r.byproduct);
+    const same = out.find(
+      (d) =>
+        d.recipe.resource === r.resource &&
+        d.kind === kind &&
+        kind !== 'heat' &&
+        d.recipe.byproduct === r.byproduct &&
+        (d.recipe.yields?.resource ?? null) === (r.yields?.resource ?? null),
+    );
     if (same) {
       same.amount += amount;
       same.base += r.amount;
+      same.recipes.push(r);
     } else {
-      out.push({ recipe: r, kind, amount, base: r.amount });
+      out.push({ recipe: r, recipes: [r], kind, amount, base: r.amount });
     }
   }
   return out;
 }
+
+/**
+ * An optional input of a node and what it does: the "extras" under a card's
+ * main recipe. Some give something (each unit taken gives some of another
+ * resource: soap → Hygiene), the rest only take (Tiredness slept off, Soil the
+ * crops use up). Clothes, which protect, are in protectLines.
+ */
+export interface ExtraLine {
+  need: DisplayLine;
+  /** How much a cycle would take now (0: there's none, or no room for what it gives). */
+  taken: number;
+  /** What it gives per cycle: now, and at most (when there's enough). Null if it only takes. */
+  gives: { resource: Resource; now: number; max: number } | null;
+}
+
+export function extraLines(c: Converter): ExtraLine[] {
+  return displayLines(c, 'in')
+    .filter((d) => d.kind === 'optional')
+    .map((d) => {
+      const sum = (f: (r: Recipe) => number) => d.recipes.reduce((total, r) => total + f(r), 0);
+      const y = d.recipe.yields;
+      return {
+        need: d,
+        taken: sum((r) => c.optionalTake(r)),
+        gives: y
+          ? {
+              resource: y.resource,
+              now: sum((r) => c.optionalTake(r) * (r.yields?.amount ?? 0)),
+              max: sum((r) => c.inAmount(r) * (r.yields?.amount ?? 0)),
+            }
+          : null,
+      };
+    });
+}
+
+/** Must be in stock (or in range) but isn't used up: the strip at the bottom of a card. */
+export function isGate(kind: DisplayLine['kind']): boolean {
+  return kind === 'catalyst' || kind === 'condition' || kind === 'heat';
+}
+
+/** Stock needs per row in a card's bottom strip. */
+const GATES_PER_ROW = 3;
 
 /** Protection of a node: the Clothes it wears and the Injuries they prevent (null if it has none). */
 export function protectLines(c: Converter): { gear: Recipe; hurt: Recipe } | null {
@@ -51,11 +103,16 @@ export function protectLines(c: Converter): { gear: Recipe; hurt: Recipe } | nul
  * for it, lines attach to its bottom).
  */
 export function nodeHeight(c: Converter, game: Game): number {
-  const rows = Math.max(1, displayLines(c, 'in').length, displayLines(c, 'out').length);
-  let h = 40 + rows * 22;
+  const ins = displayLines(c, 'in');
+  const uses = ins.filter((d) => d.kind === 'consume').length;
+  const gates = ins.filter((d) => isGate(d.kind)).length;
+  // The extras under a dotted line: one row per optional input (and the Clothes).
+  const extras = ins.filter((d) => d.kind === 'optional').length + (protectLines(c) ? 1 : 0);
+  let h = 40 + Math.max(1, uses, displayLines(c, 'out').length) * 22;
+  if (extras) h += extras * 22 + 8;
+  if (gates) h += Math.ceil(gates / GATES_PER_ROW) * 23 + 9;
   if (c.throttle !== null) h += 26;
   if (c.parts.length) h += 26;
-  if (protectLines(c)) h += 22;
   if (c.def.wear) h += 22;
   if (c.pacable && game.paceMax() > 0) h += 22;
   return Math.max(NODE_H, h);
@@ -109,8 +166,12 @@ const PORT_GAP_TOP = 26;
 export function buildEdges(game: Game): Edge[] {
   const raw = new Map<string, RawEdge>();
   for (const from of game.converters) {
-    for (const make of from.makes) {
-      if (make.amount <= 0) continue;
+    // Its outputs, and what its optional inputs give (memories → symbols).
+    const outs = [
+      ...from.makes.filter((m) => m.amount > 0).map((m) => ({ resource: m.resource, byproduct: m.byproduct })),
+      ...from.needs.filter((n) => n.yields && n.amount > 0).map((n) => ({ resource: n.yields!.resource, byproduct: false })),
+    ];
+    for (const make of outs) {
       for (const to of game.converters) {
         if (to === from) continue;
         // A fire's heat goes to every node that needs that temperature (from fireplaces only).
@@ -129,7 +190,8 @@ export function buildEdges(game: Game): Edge[] {
           resource: make.resource,
           need,
           catalyst: need.kind === 'catalyst' || need.kind === 'heat',
-          onDemand: make.byproduct || !!make.resource.def.hub,
+          // (Decay nodes too: what rots comes from all over the map.)
+          onDemand: make.byproduct || !!make.resource.def.hub || !!from.def.decay || !!to.def.decay,
           fromSide,
           toSide,
         });

@@ -273,8 +273,8 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
       costs: [{ res: 'stamina', amount: 50 }, { res: 'seed', amount: 15 }],
       change: {
         mode: 'by',
-        needs: [{ res: 'water', amount: 0.5 }, { res: 'soil', amount: 0.2 }],
-        makes: [{ res: 'wheat', amount: 1 }, { res: 'cotton', amount: 1 }, { res: 'hay', amount: 1 }, { res: 'fruit', amount: 1 }, { res: 'soil', amount: 0.3 }],
+        needs: [{ res: 'water', amount: 0.5 }, { res: 'soil', amount: 0.6 }],
+        makes: [{ res: 'wheat', amount: 0.5 }, { res: 'cotton', amount: 0.5 }, { res: 'hay', amount: 0.5 }, { res: 'fruit', amount: 0.5 }, { res: 'soil', amount: 2.4 }],
       },
     },
     {
@@ -283,9 +283,39 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
       requires: ['bigger_field'],
       change: {
         mode: 'by',
-        needs: [{ res: 'water', amount: 0.5 }, { res: 'soil', amount: 0.2 }],
-        makes: [{ res: 'wheat', amount: 1 }, { res: 'cotton', amount: 1 }, { res: 'hay', amount: 1 }, { res: 'fruit', amount: 1 }, { res: 'soil', amount: 0.3 }],
+        needs: [{ res: 'water', amount: 0.5 }, { res: 'soil', amount: 0.6 }],
+        makes: [{ res: 'wheat', amount: 0.5 }, { res: 'cotton', amount: 0.5 }, { res: 'hay', amount: 0.5 }, { res: 'fruit', amount: 0.5 }, { res: 'soil', amount: 2.4 }],
       },
+    },
+  ],
+  // Each step spreads twice as much compost (and makes twice the Soil) with the same work.
+  fertilize: [
+    {
+      id: 'pitchfork', name: 'Pitchfork', text: 'Spreads twice as much with the same work: 1 compost → 2 Soil per cycle.',
+      costs: [{ res: 'wood', amount: 1 }, { res: 'plant', amount: 15 }],
+      change: { mode: 'by', needs: [{ res: 'compost', amount: 0.5 }], makes: [{ res: 'soil', amount: 1 }] },
+    },
+    {
+      id: 'wheelbarrow', name: 'Wheelbarrow', text: 'Spreads twice as much with the same work: 2 compost → 4 Soil per cycle.',
+      costs: [{ res: 'wood', amount: 15 }, { res: 'brick', amount: 10 }],
+      requires: ['pitchfork'],
+      change: { mode: 'by', needs: [{ res: 'compost', amount: 1 }], makes: [{ res: 'soil', amount: 2 }] },
+    },
+  ],
+  // The compost heap: three bays, turned in turn, rot three times the manure.
+  compost_heap: [
+    {
+      id: 'compost_bays', name: 'Compost bays', text: 'Three stone bays, turned in turn: three times the manure becomes compost.',
+      costs: [{ res: 'stone', amount: 15 }, { res: 'plant', amount: 10 }],
+      change: { mode: 'by', needs: [{ res: 'manure', amount: 2 }], makes: [{ res: 'compost', amount: 1.2 }] },
+    },
+  ],
+  // Rotting fruit (a decay node): more of what rots becomes compost.
+  fruit_rots: [
+    {
+      id: 'compost_bin', name: 'Compost bin', text: 'Rotting fruit goes into a wicker bin: twice as much of it becomes compost.',
+      costs: [{ res: 'plant', amount: 15 }, { res: 'clay', amount: 10 }],
+      change: { mode: 'by', makes: [{ res: 'compost', amount: 0.15 }] },
     },
   ],
   mill: [

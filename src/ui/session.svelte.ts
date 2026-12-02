@@ -16,8 +16,8 @@ const FAST_TICKS = 10;
 export const game = new Game();
 
 export type ModalKind = 'howto' | 'ending' | 'reset' | null;
-/** Top-bar panels: Build (home, workshops...), Research (paid with Insight) and Storage (more room). */
-export type PanelKind = 'build' | 'research' | 'storage';
+/** Top-bar panels: Build (home, workshops...), Research (paid with Insight), Storage (more room) and Dreams (Moonstone). */
+export type PanelKind = 'build' | 'research' | 'storage' | 'dream';
 
 export const ui = $state({
   /**
@@ -216,7 +216,7 @@ export function select(id: string | null) {
   ui.panel = null;
 }
 
-/** Opens (or closes) a top-bar panel: Build, Research or Storage. */
+/** Opens (or closes) a top-bar panel: Build, Research, Storage or Dreams. */
 export function togglePanel(panel: PanelKind) {
   const open = ui.panel !== panel;
   select(null);

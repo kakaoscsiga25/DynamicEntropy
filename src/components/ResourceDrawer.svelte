@@ -89,6 +89,17 @@
           }
         : null,
       rotsFrom: game.resources.filter((x) => x.def.fade?.into === r.id),
+      /** Spending these adds to it (Stamina → Tiredness, Stress). */
+      spentFrom: game.resources.flatMap((x) => x.spentInto.filter((s) => s.resource === r).map((s) => ({ res: x, amount: s.amount }))),
+      /** What it does to the nodes it touches (Stress, Gloom, Insomnia). */
+      moods: (game.data.effects ?? [])
+        .filter((e) => e.res === r.id)
+        .map((e) => {
+          const nodes = e.nodes.map((id) => game.converter(id));
+          const now = nodes[0]?.effectFactors().find((f) => f.def === e)?.value ?? 1;
+          return { label: e.label, mode: e.mode, curve: e.curve, now, nodes: nodes.map((c) => c.name).join(', ') };
+        }),
+      asleepOnly: !!r.def.asleep,
       regen: r.def.regen ?? 0,
       health: game.healthDef?.res === r.id ? { parts: game.healthParts() } : null,
       prod: game.healthDef?.productivity.res === r.id ? { health: game.health(), work: game.workFactor() } : null,
@@ -207,11 +218,35 @@
     </section>
   {/if}
 
+  {#if view.moods.length}
+    <section>
+      <h3>What it does</h3>
+      {#each view.moods as m (m.label)}
+        <p class="note-text">
+          <b>{m.label}</b> ({m.nodes}): {m.mode === 'depth' ? 'works at' : 'makes'}
+          {m.curve.map(([at, f]) => `${Math.round(f * 100)}% at ${at}`).join(', ')}. Now {Math.round(m.now * 100)}%.
+        </p>
+      {/each}
+    </section>
+  {/if}
+
   {#if view.healthPart}
     {@const p = view.healthPart}
     <p class="note-text">
       ❤️ Part of Health: {Math.round(p.points)} of {p.max} points{p.inverse ? ' (all of them while you have none)' : ''}.
     </p>
+  {/if}
+
+  {#if view.spentFrom.length || view.asleepOnly}
+    <section>
+      <h3>Where it comes from</h3>
+      {#each view.spentFrom as s (s.res.id)}
+        <p class="note-text">Every {s.res.def.icon} {s.res.name} you spend (work, building) adds {num(s.amount)}.</p>
+      {/each}
+      {#if view.asleepOnly}
+        <p class="note-text">🌙 Only there while you sleep: the dream nodes run on it, and it's gone soon after you wake up.</p>
+      {/if}
+    </section>
   {/if}
 
   {#if view.fade || view.regen || view.rotsFrom.length}

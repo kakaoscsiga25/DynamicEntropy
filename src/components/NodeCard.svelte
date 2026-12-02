@@ -2,11 +2,12 @@
   import type { Converter, Recipe } from '../game/engine';
   import { game, ui, select, toggleConverter, setPace, setThrottle, sharpen } from '../ui/session.svelte';
   import { PACE_MIN, PACE_STEP, TICK_MS } from '../game/engine';
-  import { NODE_W, NODE_H, displayLines, protectLines, type DisplayLine } from '../ui/layout';
+  import { NODE_W, NODE_H, displayLines, extraLines, isGate, protectLines, type DisplayLine } from '../ui/layout';
   import { num } from '../ui/format';
   import RecipeChip from './RecipeChip.svelte';
   import PartsBar from './PartsBar.svelte';
-  import ProtectRow from './ProtectRow.svelte';
+  import ProtectChip from './ProtectChip.svelte';
+  import GiveChip from './GiveChip.svelte';
   import { STATE_LABEL } from './states';
   import { settleTemp } from './fire';
 
@@ -32,14 +33,26 @@
     return {
       name: conv.name,
       state: conv.state,
-      needs: displayLines(conv, 'in').map((d) => ({ ...d, bad: matches(blocking, d) })),
+      ...splitNeeds(displayLines(conv, 'in').map((d) => ({ ...d, bad: matches(blocking, d) }))),
       makes: displayLines(conv, 'out').map((d) => ({ ...d, full: matches(blockedOut, d) })),
+      /** Rows of the main recipe (what's used → what comes out). */
+      mainRows: Math.max(1, displayLines(conv, 'in').filter((d) => d.kind === 'consume').length, displayLines(conv, 'out').length),
       /** A rule (from the Mind) is holding it back. */
       ruled: blocking.some((r) => r.guard),
       rules: conv.guards.filter((g) => g.guard?.enabled).map((g) => g.guard!.label),
       factor: conv.growthFactor(),
       /** Injuries slow down manual work (1 = not slowed). */
       slow: conv.slowedByInjury ? game.injurySpeed() : 1,
+      /** Productivity (follows Health) multiplies what manual work makes (1 = all of it). */
+      prod: conv.needsAwake && game.healthDef ? game.workFactor() : 1,
+      /** Fuel (Slumber): how much of the recipe a cycle does now. */
+      fuel: conv.fuelLine ? { icon: conv.fuelLine.resource.def.icon, scale: conv.fuelScale(), name: conv.fuelLine.resource.name } : null,
+      /** Decay nodes: what rots, the share per second, and what a unit turns into. */
+      decay: conv.decaying
+        ? { res: conv.decaying, rate: conv.decayRate(), full: conv.decaying.def.fade!.rate, into: conv.makes[0].resource, each: conv.makes[0].amount }
+        : null,
+      /** States of mind that hold it back now (Stress, Gloom...). */
+      moods: conv.effectFactors().filter((e) => e.value < 0.995).map((e) => ({ icon: e.resource.def.icon, value: e.value, label: e.def.label })),
       boost: conv.def.boost
         ? {
             on: conv.boosted(),
@@ -55,7 +68,7 @@
       paceMax: game.paceMax(),
       /** The pace slider (after the Steady pace skill). */
       slider: conv.pacable && game.paceMax() > 0,
-      /** Pace shown in the strip in the zoomed-out overview, where there's no slider. */
+      /** Pace shown in the start / stop button in the zoomed-out overview, where there's no slider. */
       showPace: conv.pacable && game.paceMax() > 0 && (conv.pace !== 1 || conv.pacePending),
       throttle: conv.throttle,
       target: conv.target,
@@ -66,6 +79,22 @@
       sharpenText: game.sharpenCost(conv).map((k) => `${num(k.amount)} ${k.resource.name}`).join(', '),
     };
   });
+
+  type Need = DisplayLine & { bad: boolean };
+
+  /**
+   * The card's three kinds of inputs: what a cycle uses (left, next to what comes
+   * out), optional extras (under a dotted line, each with what it gives on its
+   * right: green if some is taken now, grey if not) and what must be in stock but
+   * isn't used up (the strip at the bottom: green if met, red if not).
+   */
+  function splitNeeds(needs: Need[]) {
+    return {
+      uses: needs.filter((d) => d.kind === 'consume'),
+      extras: extraLines(conv),
+      gates: needs.filter((d) => isGate(d.kind)).map((d) => ({ ...d, avail: conv.lineOk(d.recipe) })),
+    };
+  }
 
   // Progress of the current cycle (bottom edge of the card).
   let lastProgress = 0;
@@ -79,6 +108,25 @@
   });
 
   const pct = $derived(`${Math.round(view.pace * 100)}%`);
+
+  /** Tooltip of the manual-work badge. */
+  function workTitle(prod: number, speed: number): string {
+    const lines: string[] = [];
+    if (prod < 0.995) lines.push(`💪 Productivity ${Math.round(prod * 100)}%: everything made by hand is ×${prod.toFixed(2)}. It follows Health: eat varied food, wear clothes, stay clean.`);
+    if (speed < 0.995) lines.push(`🐢 Injuries slow down manual work: cycles take longer (${Math.round(speed * 100)}% speed).`);
+    return lines.join('\n');
+  }
+
+  /** 0.02 → "2%", 0.005 → "0.5%". */
+  const fmtPct = (x: number) => `${Number((x * 100).toFixed(1))}%`;
+
+  /** Decay nodes: tooltips for their two chips (amounts are per second). */
+  const decayNote = (side: 'in' | 'out', amount: number) => {
+    const d = view.decay!;
+    return side === 'in'
+      ? `${d.res.name}: ${num(amount)} rots per second now (${fmtPct(d.rate)} of the stock). The more there is, the more rots.`
+      : `${d.into.name}: ${num(amount)} per second now (each ${d.res.name} that rots gives ${num(d.each)})`;
+  };
 
   const running = $derived(view.state !== 'stopped');
 
@@ -125,30 +173,30 @@
   onpointerenter={() => (ui.hoverNode = conv.id)}
   onpointerleave={() => ui.hoverNode === conv.id && (ui.hoverNode = null)}
 >
-  <!-- The colored strip on the left is the on/off switch; it also shows the pace when it isn't 100%. -->
-  {#if conv.nature}
-    <span class="power fixed nature" title="Nature: runs by itself, can't be stopped">🌿</span>
-  {:else if conv.unstoppable}
-    <span class="power fixed" title="Always on, can't be stopped">∞</span>
-  {:else}
-    <button
-      class="power"
-      class:on={running}
-      tabindex="-1"
-      title={running ? 'Click to stop' : 'Click to start'}
-      aria-label={running ? 'Stop' : 'Start'}
-      onclick={onPower}
-    >
-      <span class="icon">{running ? '❚❚' : '▶'}</span>
-      {#if view.showPace}
-        <span class="pace" class:over={view.pace > 1} class:pending={view.pending}>{Math.round(view.pace * 100)}%</span>
-        {#if view.pending}<span class="wait">⏳</span>{/if}
-      {/if}
-    </button>
-  {/if}
-
   <div class="body">
     <div class="head">
+      <!-- Start / stop (top left corner). Its color is the node's state, like the edge on the left. -->
+      {#if conv.decaying}
+        <span class="power fixed decay" title="Rots by itself while there's some: can't be stopped">⌛</span>
+      {:else if conv.nature}
+        <span class="power fixed nature" title="Nature: runs by itself, can't be stopped">🌿</span>
+      {:else if conv.unstoppable}
+        <span class="power fixed" title="Always on, can't be stopped">∞</span>
+      {:else}
+        <button
+          class="power"
+          class:on={running}
+          tabindex="-1"
+          title={running ? 'Click to stop' : 'Click to start'}
+          aria-label={running ? 'Stop' : 'Start'}
+          onclick={onPower}
+        >
+          <span class="icon">{running ? '❚❚' : '▶'}</span>
+          {#if view.showPace}
+            <span class="pace" class:over={view.pace > 1} class:pending={view.pending}>{Math.round(view.pace * 100)}%</span>
+          {/if}
+        </button>
+      {/if}
       <span class="name">{view.name}</span>
       {#if conv.growth}
         <span
@@ -161,10 +209,29 @@
       {#if view.boost}
         <span class="boost" class:on={view.boost.on} title={view.boost.title}>🔥{view.boost.text}</span>
       {/if}
-      {#if view.slow < 0.995}
-        <span class="slow" title="Injuries slow down manual work: cycles take longer ({Math.round(view.slow * 100)}% speed)"
-          >🐢{Math.round(view.slow * 100)}%</span
+      {#if view.decay}
+        <span
+          class="slow"
+          title="{view.decay.res.name} loses {fmtPct(view.decay.rate)} of its stock every second{view.decay.rate < view.decay.full - 1e-9
+            ? ` (slowed down: ${fmtPct(view.decay.full)} without)`
+            : ''}"
+          >{fmtPct(view.decay.rate)}/s</span
         >
+      {/if}
+      {#if view.fuel}
+        <span class="growth" title="{view.fuel.name}: a cycle does ×{view.fuel.scale.toFixed(1)} of its recipe (more {view.fuel.name}, more of everything)"
+          >{view.fuel.icon}×{view.fuel.scale.toFixed(1)}</span
+        >
+      {/if}
+      {#each view.moods as m (m.icon)}
+        <span class="slow" title="{m.label}: works at {Math.round(m.value * 100)}%">{m.icon}{Math.round(m.value * 100)}%</span>
+      {/each}
+      <!-- Manual work held back: Productivity (makes less) and Injuries (slower); both: one above the other. -->
+      {#if view.prod < 0.995 || view.slow < 0.995}
+        <span class="work" class:two={view.prod < 0.995 && view.slow < 0.995} title={workTitle(view.prod, view.slow)}>
+          {#if view.prod < 0.995}<span>💪{Math.round(view.prod * 100)}%</span>{/if}
+          {#if view.slow < 0.995}<span>🐢{Math.round(view.slow * 100)}%</span>{/if}
+        </span>
       {/if}
       {#if view.rules.length}
         <span class="rule" class:holding={view.ruled} title="Automatic rule: {view.rules.join('; ')}">🤖</span>
@@ -175,25 +242,67 @@
         <span class="badge" title="{view.open} upgrade(s) available later">⬆ {view.open}</span>
       {/if}
     </div>
-    <!-- What goes in (left), what comes out (right): one resource per row. -->
-    <div class="io">
-      <div class="tbl">
-        {#each view.needs as d (d.recipe)}
-          <RecipeChip recipe={d.recipe} side="in" bad={d.bad} value={Math.abs(d.amount - d.base) > 1e-9 ? d.amount : undefined} />
+    <!--
+      One table, so its columns line up and are only as wide as their chips:
+      what a cycle uses → what comes out, then (under a dotted line) the extras:
+      optional inputs, each with what it gives or changes on its right.
+    -->
+    <div class="recipe">
+      {#each view.uses as d, i (d.recipe)}
+        <div class="cell" style="grid-area: {i + 1} / 1">
+          <RecipeChip
+            recipe={d.recipe}
+            side="in"
+            bad={d.bad}
+            value={view.decay || Math.abs(d.amount - d.base) > 1e-9 ? d.amount : undefined}
+            note={view.decay ? decayNote('in', d.amount) : undefined}
+          />
+        </div>
+      {:else}
+        <span class="nothing" style="grid-area: 1 / 1" title="Uses nothing">–</span>
+      {/each}
+      <span class="arrow" style="grid-area: 1 / 2 / {view.mainRows + 1} / 3">→</span>
+      {#each view.makes as d, i (d.recipe)}
+        <div class="cell" style="grid-area: {i + 1} / 3">
+          <RecipeChip
+            recipe={d.recipe}
+            side="out"
+            full={d.full}
+            value={view.decay || Math.abs(d.amount - d.base) > 1e-9 ? d.amount : undefined}
+            note={view.decay ? decayNote('out', d.amount) : undefined}
+          />
+        </div>
+      {:else}
+        <span class="nothing" style="grid-area: 1 / 3" title="Makes nothing">–</span>
+      {/each}
+      {#if view.extras.length || view.protect}
+        <div class="sep" style="grid-row: {view.mainRows + 1}"></div>
+        {#each view.extras as x, i (x.need.recipe)}
+          {@const row = view.mainRows + 2 + i}
+          <div class="cell" style="grid-area: {row} / 1">
+            <RecipeChip
+              recipe={x.need.recipe}
+              side="in"
+              avail={x.taken > 1e-9}
+              value={Math.abs(x.need.amount - x.need.base) > 1e-9 ? x.need.amount : undefined}
+            />
+          </div>
+          {#if x.gives}
+            <span class="arrow" style="grid-area: {row} / 2">⇢</span>
+            <div class="cell" style="grid-area: {row} / 3">
+              <GiveChip resource={x.gives.resource} from={x.need.recipe.resource} each={x.need.recipe.yields?.amount ?? 0} now={x.gives.now} max={x.gives.max} />
+            </div>
+          {/if}
         {/each}
-      </div>
-      <span class="arrow">→</span>
-      <div class="tbl">
-        {#each view.makes as d (d.recipe)}
-          <RecipeChip recipe={d.recipe} side="out" full={d.full} value={Math.abs(d.amount - d.base) > 1e-9 ? d.amount : undefined} />
-        {:else}
-          <span class="nothing" title="Makes nothing">–</span>
-        {/each}
-      </div>
+        {#if view.protect}
+          <!-- Clothes ⇢ the Injuries they prevent. -->
+          {@const row = view.mainRows + 2 + view.extras.length}
+          <div class="cell" style="grid-area: {row} / 1"><ProtectChip {conv} part="gear" /></div>
+          <span class="arrow" style="grid-area: {row} / 2">⇢</span>
+          <div class="cell" style="grid-area: {row} / 3"><ProtectChip {conv} part="hurt" /></div>
+        {/if}
+      {/if}
     </div>
-    {#if view.protect}
-      <ProtectRow {conv} />
-    {/if}
     {#if view.throttle !== null}
       <div class="slider-row" title="Wood per cycle: more wood, hotter fire. It settles at the temperature on the right.">
         <span class="lbl">🪵</span>
@@ -249,10 +358,20 @@
         >
       </div>
     {/if}
+    {#if view.gates.length}
+      <!-- Must be in stock (or in range) for a cycle, but isn't used up: green if met now, red if not. -->
+      <div class="gates">
+        {#each view.gates as d (d.recipe)}
+          <RecipeChip recipe={d.recipe} side="in" bad={d.bad} avail={d.avail} />
+        {/each}
+      </div>
+    {/if}
   </div>
+  {#if !conv.decaying}
   <span class="cycle" aria-hidden="true">
     <span class:restarted={bar.restarted} style="width: {bar.progress * 100}%; transition-duration: {TICK_MS}ms"></span>
   </span>
+  {/if}
 </div>
 
 <style>
@@ -266,7 +385,7 @@
     box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
     cursor: pointer;
     user-select: none;
-    transition: opacity 0.15s, border-color 0.15s, box-shadow 0.15s;
+    transition: opacity 0.15s, border-color 0.15s, box-shadow 0.15s, filter 0.8s;
     overflow: hidden;
   }
   .node:hover,
@@ -295,19 +414,36 @@
   }
 
 
-  /* ---- on/off strip */
+  /* ---- state edge: the node's state color, down its left side */
+  .node::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    background: var(--state);
+    opacity: 0.85;
+  }
+  .state-stopped::before {
+    opacity: 0.4;
+  }
+
+  /* ---- start / stop button (top left corner) */
   .power {
     flex: none;
-    width: 30px;
-    padding: 0;
-    border: none;
-    border-right: 1px solid color-mix(in srgb, var(--state) 40%, transparent);
+    min-width: 22px;
+    height: 22px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    border: 1px solid color-mix(in srgb, var(--state) 55%, transparent);
     background: color-mix(in srgb, var(--state) 22%, transparent);
     color: var(--state);
-    font-size: 11px;
+    font-size: 10px;
+    line-height: 1;
     cursor: pointer;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 4px;
@@ -325,15 +461,21 @@
   }
   .state-stopped .power:hover {
     background: color-mix(in srgb, var(--ok) 35%, transparent);
+    border-color: var(--ok);
     color: var(--text);
   }
   .power.fixed {
     cursor: default;
-    font-size: 15px;
+    font-size: 14px;
     color: var(--dream);
   }
+  .power.decay {
+    font-size: 12px;
+    color: #c9a36b;
+    background: color-mix(in srgb, #c9a36b 14%, transparent);
+  }
   .power.nature {
-    font-size: 13px;
+    font-size: 12px;
     background: color-mix(in srgb, var(--ok) 12%, transparent);
   }
   .rule {
@@ -415,12 +557,12 @@
     flex-direction: column;
     justify-content: space-between;
     gap: 6px;
-    padding: 8px 8px 9px 9px;
+    padding: 8px 8px 9px 11px;
   }
   .head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 3px;
     min-width: 0;
   }
   .name {
@@ -450,7 +592,7 @@
   :global(.far) .growth,
   :global(.far) .boost,
   :global(.far) .slow,
-  :global(.far) .body > :global(.protect) {
+  :global(.far) .work {
     display: none; /* overview: the name matters more */
   }
   .boost,
@@ -469,18 +611,33 @@
     color: #ffcf9e;
     opacity: 1;
   }
+  .work {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+    white-space: nowrap;
+    color: #f2a3a3;
+  }
+  .work.two {
+    font-size: 9.5px;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+  }
   .slow {
     min-width: 4.5ch;
     text-align: right;
     color: #f2a3a3;
   }
-  /* pace in the strip: only in the zoomed-out overview (no slider there) */
-  .power .pace,
-  .power .wait {
+  /* pace in the button: only in the zoomed-out overview (no slider there) */
+  .power .pace {
     display: none;
   }
-  :global(.far) .power .pace,
-  :global(.far) .power .wait {
+  :global(.far) .power .pace {
     display: block;
   }
   .pace {
@@ -496,16 +653,12 @@
   .pace.pending {
     color: var(--muted);
   }
-  .wait {
-    font-size: 10px;
-    line-height: 1;
-  }
   :global(.far) .pace {
     font-size: 13px;
   }
   .cycle {
     position: absolute;
-    left: 30px;
+    left: 4px;
     right: 0;
     bottom: 0;
     height: 3px;
@@ -526,15 +679,21 @@
   .state-stopped .cycle {
     opacity: 0.5;
   }
+  /* Resting (not its time: manual work at night, dreams by day): faded, so the world that's awake stands out. */
+  .node.state-resting {
+    filter: saturate(0.45) brightness(0.8);
+  }
+  .state-resting .body {
+    opacity: 0.6;
+  }
   :global(.far) .cycle {
-    left: 46px;
     height: 5px;
   }
   .badge {
     flex: none;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
-    padding: 1px 6px;
+    padding: 1px 4px;
     border-radius: 8px;
     color: var(--muted);
     border: 1px solid var(--border);
@@ -545,22 +704,41 @@
     border-color: var(--upgrade);
     box-shadow: 0 0 10px color-mix(in srgb, var(--upgrade) 60%, transparent);
   }
-  .io {
+  /*
+   * The recipe table: inputs on the left edge, outputs on the right edge, the
+   * arrows in the space between. Chips are 80px wide (wider if their text needs it).
+   */
+  .recipe {
     display: grid;
-    grid-template-columns: 1fr 12px 1fr;
-    column-gap: 5px;
+    grid-template-columns: minmax(80px, max-content) minmax(12px, 1fr) minmax(80px, max-content);
+    column-gap: 4px;
+    row-gap: 3px;
     align-items: center;
   }
-  .tbl {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
+  /* Between the recipe and its extras. */
+  .sep {
+    grid-column: 1 / -1;
+    margin: 1px 0;
+    border-top: 1px dotted color-mix(in srgb, var(--muted) 45%, transparent);
   }
   .arrow {
+    align-self: center;
     color: var(--muted);
     font-size: 12px;
     text-align: center;
+  }
+  /* Stock needs: a strip at the bottom of the card. */
+  .gates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 0 -8px -9px -11px;
+    padding: 5px 8px 7px 11px;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 45%, transparent);
+  }
+  :global(.far) .gates {
+    display: none;
   }
   .nothing {
     color: var(--muted);
@@ -574,8 +752,12 @@
     border-color: color-mix(in srgb, var(--state) 45%, var(--border));
   }
   :global(.far) .power {
-    width: 46px;
-    font-size: 18px;
+    min-width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    font-size: 16px;
+    flex-direction: column;
+    gap: 2px;
   }
   :global(.far) .power.fixed {
     font-size: 24px;
@@ -583,7 +765,7 @@
   :global(.far) .body {
     justify-content: center;
   }
-  :global(.far) .io,
+  :global(.far) .recipe,
   :global(.far) .pace-row {
     display: none;
   }

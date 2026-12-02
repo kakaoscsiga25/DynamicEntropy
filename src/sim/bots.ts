@@ -121,7 +121,10 @@ type HeatNeed = { lo: number; hi: number; w: number };
  */
 function pickTemperatures(needs: HeatNeed[], current: (number | null)[]): number[] {
   const all: HeatNeed[] = [...needs, { lo: 25, hi: 300, w: 0.5 }];
-  const score = (t: number, list: HeatNeed[]) => list.reduce((s, r) => s + (t >= r.lo && t <= r.hi ? r.w : 0), 0);
+  // A fire wobbles a little around its temperature: right at the edge of a range
+  // (60° for baking at 60–140°) the work keeps breaking off, so that doesn't count.
+  const MARGIN = 3;
+  const score = (t: number, list: HeatNeed[]) => list.reduce((s, r) => s + (t >= r.lo + MARGIN && t <= r.hi - MARGIN ? r.w : 0), 0);
   const candidates = all.flatMap((r) => [r.lo + 4, Math.min(r.hi - 4, r.lo + 10)]).filter((t) => t > 0 && t <= 296);
   const best = (list: HeatNeed[], keep: number | null) => {
     let b = candidates[0];
@@ -134,7 +137,7 @@ function pickTemperatures(needs: HeatNeed[], current: (number | null)[]): number
   for (let i = 0; i < current.length; i++) {
     const t = best(left, current[i]);
     temps.push(t);
-    const rest = left.filter((r) => !(t >= r.lo && t <= r.hi));
+    const rest = left.filter((r) => !(t >= r.lo + MARGIN && t <= r.hi - MARGIN));
     if (rest.every((r) => r.w < 0.05)) break;
     left = rest;
   }
@@ -247,8 +250,8 @@ interface Style {
  * Stamina is useless.
  *
  * With `micro`, it also protects self-sustaining loops (never lets other nodes
- * take Plant below the Forest's minimum), keeps the Soil up with clover, the
- * pond half full, and the Starter just alive.
+ * take Plant below the Forest's minimum), keeps the pond half full and the
+ * Starter just alive.
  */
 function plan(game: Game, style: Style) {
   const { micro } = style;
@@ -293,7 +296,19 @@ function plan(game: Game, style: Style) {
   const firstResearch = ['forester', 'thermostat', 'maintenance'];
   const rank = (u: Upgrade) => (firstResearch.includes(u.id) ? firstResearch.indexOf(u.id) - 100 : insight(u));
   const research = open.filter((u) => game.research.includes(u)).sort((a, b) => rank(a) - rank(b))[0];
-  let staged = [...finals, ...stageUpgrades(game, stage, open), ...(research ? [research] : [])];
+  // Compost (micro): more of it from rotting fruit, and from manure once it piles up;
+  // once the compost piles up, spread more with the same work.
+  const fertilizing = micro && game.discovered.has('fertilize')
+    ? open.filter(
+        (u) =>
+          u.host?.id === 'fruit_rots' ||
+          (u.host?.id === 'compost_heap' && res('manure').amount >= 10) ||
+          (u.host?.id === 'fertilize' && res('compost').amount >= 20),
+      )
+    : [];
+  // A full flock (micro): room for more sheep (more manure, compost, wool and milk).
+  const pasture = micro && res('sheep').amount >= res('sheep').max - 1 ? open.filter((u) => u.id === 'fenced_pasture') : [];
+  let staged = [...finals, ...stageUpgrades(game, stage, open), ...fertilizing, ...pasture, ...(research ? [research] : [])];
   buyFocused(game, staged);
   staged = staged.filter((u) => !u.bought);
   const targets = staged;
@@ -460,7 +475,9 @@ function plan(game: Game, style: Style) {
     sew.guards.forEach((_, i) => game.setGuard(sew.id, i, stage !== 'clothes'));
   }
 
-  // ---- the field: crops by what's needed; micro keeps the soil up with clover
+  // ---- the field: crops by what's needed, a fallow share for the Soil (micro
+  // follows the Soil, visitors leave the third that keeps it up), compost
+  // spread when there's room
   const field = node('field');
   if (field) {
     const wants = (id: string) => (want.get(res(id)) ?? 0) > res(id).amount;
@@ -479,21 +496,44 @@ function plan(game: Game, style: Style) {
     ]);
     const hayNeeded = !!node('tame_sheep') || !!node('flock');
     // Try some clover once, to see what it's good for.
-    let clover = (hayNeeded && res('hay').amount < 40) || !seen.has('hay') ? 0.25 : 0;
+    const clover = (hayNeeded && res('hay').amount < 40) || !seen.has('hay') ? 0.25 : 0;
+    let fallow = 1 / 3;
     if (micro) {
+      // Fallow holds the Soil at 80–90 (×2.6–2.8, measured best with compost
+      // spread on it: 55–65 is as fast, 90–100 slower, too much fallow).
       const soil = res('soil').amount;
-      const prev = field.shares[part('clover')] ?? 0;
-      const step = soil < 75 ? 0.1 : soil < 85 ? 0.02 : soil > 95 ? -0.05 : 0;
-      clover = Math.max(clover, Math.min(0.7, Math.max(0, prev + (game.ticks % 20 === 0 ? step : 0))));
+      const prev = field.shares[part('fallow')] ?? 1 / 3;
+      const step = soil < 80 ? 0.02 : soil > 90 ? -0.02 : 0;
+      fallow = Math.min(0.95, Math.max(0.05, prev + (game.ticks % 20 === 0 ? step : 0)));
     }
-    const rest = 1 - clover;
     const total = [...weights.values()].reduce((a, b) => a + b, 0);
-    const shares = field.parts.map((p) => (p.id === 'clover' ? (total > 0 ? clover : 1) : total > 0 ? (rest * (weights.get(p.id) ?? 0)) / total : 0));
+    // Nothing to grow: clover (if wanted), the rest lies fallow.
+    const rest = total > 0 ? 1 - clover - fallow : 0;
+    const shares = field.parts.map((p) =>
+      p.id === 'clover' ? clover : p.id === 'fallow' ? (total > 0 ? fallow : 1 - clover) : total > 0 ? (rest * (weights.get(p.id) ?? 0)) / total : 0,
+    );
     game.setShares(field.id, shares);
     if (useful.has(node('mill')!) || (node('loom') && useful.has(node('loom')!)) || hayNeeded || wants('fruit')) on.add(field);
     // The field makes the fruit now: no picking by hand unless it's not enough.
     const gather = node('gather_fruit');
     if (gather && field.shares[part('orchard')] > 0.1 && res('fruit').amount > 3) on.delete(gather);
+    // Compost on the field while it's growing something (micro: below 97 Soil;
+    // visitors leave it on, it waits when the Soil is full).
+    const fertilize = node('fertilize');
+    if (fertilize && on.has(field) && (!micro || res('soil').amount < 97)) on.add(fertilize);
+  }
+
+  // ---- gathering wood: lots of Stamina for a little wood, so only with
+  // Stamina nothing else is using (instead of twiddling thumbs), and only for
+  // an upgrade that needs wood, never for the fires
+  const gatherWood = node('gather_wood');
+  if (gatherWood) {
+    const stamina = res('stamina');
+    const othersWorking = game.converters.some(
+      (c) => c !== gatherWood && c.id !== TWIDDLE && c.state === 'ok' && c.needs.some((n) => n.resource === stamina && n.amount > 0 && !n.optional),
+    );
+    if ((goal.get(res('wood')) ?? 0) > res('wood').amount && !othersWorking) on.add(gatherWood);
+    else on.delete(gatherWood);
   }
 
   // ---- the starter: feed it, but micro only as much as needed

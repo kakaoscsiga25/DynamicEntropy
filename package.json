@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
-    "sim": "node src/sim/run.ts"
+    "sim": "node src/sim/run.ts",
+    "balance": "node src/sim/balance.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.1.0",

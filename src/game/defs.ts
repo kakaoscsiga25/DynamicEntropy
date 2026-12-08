@@ -221,6 +221,13 @@ export interface ConverterDef {
    * there are no hidden converters. Leave needs / makes empty.
    */
   decay?: string;
+  /**
+   * A starter: only there to get something going that then keeps itself alive
+   * (lighting the fire, the Garden for the Forest, the first sheep...). It has no
+   * upgrades: an upgrade that makes the upkeep better goes on the node that keeps
+   * the thing alive.
+   */
+  starter?: boolean;
   /** Not there until this upgrade is bought (e.g. the second fireplace). */
   requires?: string;
   /**

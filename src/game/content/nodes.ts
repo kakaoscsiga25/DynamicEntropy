@@ -12,6 +12,7 @@ import type { ConverterDef } from '../defs.ts';
 //   Injuries slow them down.
 // - boost: works faster (speed) or makes more (output) while a fire is in the range.
 // - heat: [min, max] temperature a fire (any of them) must be in.
+// - starter: only gets something going that then keeps itself alive; no upgrades.
 // - x / y: where the card sits on the map (world px), region: its island.
 // The order is the priority: earlier nodes get shared inputs first.
 
@@ -236,7 +237,7 @@ export const NODES: ConverterDef[] = [
   // ======================================================== Fire & Clay: fires first
   {
     // Lights the fire when it's out (or almost). Mind your fingers.
-    id: 'start_fire', name: 'Start a fire', region: 'fire_clay', x: 1390, y: 0,
+    id: 'start_fire', name: 'Start a fire', starter: true, region: 'fire_clay', x: 1390, y: 0,
     needs: [
       { res: 'wood', amount: 2 },
       { res: 'stamina', amount: 5 },
@@ -248,7 +249,8 @@ export const NODES: ConverterDef[] = [
   {
     // More wood = hotter. The fire cools by 1.5% a second, so it settles at
     // about 133° × wood per cycle (0.6 → 80°: cooking and baking). Needs embers
-    // (10°) to burn. Bricks (160°+) take a lot of wood, 200° all it can burn.
+    // (10°) to burn. Bricks (160°+) take a lot of wood, 200° all it can burn; it
+    // gets to 210° at most, never steadily above 200°: iron takes the Furnace.
     id: 'fireplace', name: 'Fireplace', region: 'fire_clay', x: 1390, y: 200, cycle: 5,
     throttle: { label: 'Wood per cycle', min: 0, max: 1.5, step: 0.01, start: 0.6 },
     needs: [
@@ -403,7 +405,7 @@ export const NODES: ConverterDef[] = [
   {
     // Only to get the Forest going: a living Forest regrows by itself.
     // It uses seeds whenever it can: switch it off when the Forest is alive.
-    id: 'garden', name: 'Garden', region: 'wilds', x: 360, y: 85,
+    id: 'garden', name: 'Garden', starter: true, region: 'wilds', x: 360, y: 85,
     needs: [
       { res: 'seed', amount: 5 },
       { res: 'water', amount: 3 },
@@ -600,7 +602,7 @@ export const NODES: ConverterDef[] = [
   },
   {
     // Only to get a Starter going (slow): a fed Starter keeps itself alive.
-    id: 'wild_fermentation', name: 'Wild fermentation', region: 'fields', x: 360, y: 760, cycle: 20,
+    id: 'wild_fermentation', name: 'Wild fermentation', starter: true, region: 'fields', x: 360, y: 760, cycle: 20,
     needs: [
       { res: 'fruit', amount: 3 },
       { res: 'flour', amount: 1 },
@@ -655,7 +657,7 @@ export const NODES: ConverterDef[] = [
   // ======================================================== Pasture
   {
     // Only to get a flock going: two sheep breed by themselves.
-    id: 'tame_sheep', name: 'Tame a wild sheep', region: 'pasture', x: 960, y: 1290, cycle: 15,
+    id: 'tame_sheep', name: 'Tame a wild sheep', starter: true, region: 'pasture', x: 960, y: 1290, cycle: 15,
     needs: [
       { res: 'hay', amount: 5 },
       { res: 'stamina', amount: 8 },
@@ -705,7 +707,7 @@ export const NODES: ConverterDef[] = [
   // ======================================================== Pond
   {
     // Only to get the pond going (slow, needs a net).
-    id: 'catch_fry', name: 'Catch fry', region: 'pond', x: -340, y: 1440, cycle: 8,
+    id: 'catch_fry', name: 'Catch fry', starter: true, region: 'pond', x: -340, y: 1440, cycle: 8,
     needs: [
       { res: 'stamina', amount: 4 },
       { res: 'fabric', amount: 0.05 },

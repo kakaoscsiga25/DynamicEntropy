@@ -3,7 +3,8 @@
 //   nodes.ts          nodes (what they use and make)
 //   node-upgrades.ts  upgrades shown on a node
 //   upgrades.ts       upgrades in the Build and Research panels, in sections
-// Balance check: `npm run sim` plays the game with bots and reports timings.
+// Balance check: `npm run sim` plays the game with bots and reports timings;
+// `npm run balance` ranks the upgrades by how long their costs take (ideal world).
 
 import type { GameData, UpgradeDef } from '../defs.ts';
 import { EFFECTS, HEALTH, INJURY, REGIONS, RESOURCES } from './resources.ts';

@@ -118,12 +118,6 @@ export const SECTIONS: (SectionDef & { upgrades: SectionUpgrade[] })[] = [
         changes: [],
         fade: [{ res: 'fruit', factor: 0.5 }, { res: 'bread', factor: 0.5 }, { res: 'catch', factor: 0.5 }, { res: 'milk', factor: 0.5 }, { res: 'cheese', factor: 0.5 }],
       },
-      {
-        id: 'starter_crock', name: 'Starter crock', text: 'The Starter dies twice as slowly.',
-        costs: [{ res: 'clay', amount: 12 }],
-        changes: [],
-        fade: [{ res: 'starter', factor: 0.5 }],
-      },
     ],
   },
   {

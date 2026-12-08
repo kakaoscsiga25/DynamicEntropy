@@ -86,8 +86,10 @@ export const RESOURCES: ResourceDef[] = [
 
   // ---- Fire & Clay: fires are temperatures (°), they cool down by 1.5% a second.
   // Two fires cover all the work: one at about 80° (cooking, baking, soap, drying)
-  // and one at about 220° (bricks, iron, tools). The Furnace gets up to 300°.
-  { id: 'fire', name: 'Fire', max: 250, unit: '°', icon: '🔥', color: '#ff8a3d', group: 'Fire & Clay', hub: true, heat: true, fade: { rate: 0.015 } },
+  // and one at about 220° (bricks, iron, tools). The Furnace gets up to 300°. The
+  // Fireplace at most to 210°: bricks yes, but between two loads of wood it drops
+  // below the smelter's 200°: steady heat for iron takes the Furnace.
+  { id: 'fire', name: 'Fire', max: 210, unit: '°', icon: '🔥', color: '#ff8a3d', group: 'Fire & Clay', hub: true, heat: true, fade: { rate: 0.015 } },
   { id: 'furnace', name: 'Furnace', max: 300, unit: '°', icon: '♨️', color: '#ff5d3d', group: 'Fire & Clay', hub: true, heat: true, fade: { rate: 0.015 } },
   // Ash blows away slowly; a hot fire makes more than that, and a full ash heap stops the fire.
   { id: 'ash', name: 'Ash', max: 30, icon: '🌫️', color: '#a9a9b8', group: 'Fire & Clay', fade: { rate: 0.006 } },

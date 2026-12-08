@@ -185,13 +185,6 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   ],
 
   // ------------------------------------------------ Fire & Clay
-  start_fire: [
-    {
-      id: 'tinderbox', name: 'Tinderbox', text: 'Flint and steel: quick, and no burnt fingers.',
-      costs: [{ res: 'iron', amount: 1 }, { res: 'stone', amount: 3 }],
-      change: { mode: 'by', needs: [{ res: 'stamina', amount: -4 }], makes: [{ res: 'injury', amount: -0.6, worn: -0.15 }] },
-    },
-  ],
   fireplace: [
     {
       id: 'stone_hearth', name: 'Stone hearth', text: 'Warm stones keep the heat: the fire cools down slower.',
@@ -325,6 +318,13 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
       change: { mode: 'by', makes: [{ res: 'flour', amount: 0.5 }] },
     },
   ],
+  feed_starter: [
+    {
+      id: 'starter_crock', name: 'Starter crock', text: 'The Starter dies twice as slowly.',
+      costs: [{ res: 'clay', amount: 12 }],
+      fade: [{ res: 'starter', factor: 0.5 }],
+    },
+  ],
   baking: [
     gloves('oven_mitts', 'Oven mitts', [{ res: 'fabric', amount: 4 }], 0.1, 0.08),
     {
@@ -349,13 +349,6 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   ],
 
   // ------------------------------------------------ Pasture
-  tame_sheep: [
-    {
-      id: 'rope_halter', name: 'Rope halter', text: 'The sheep kicks less when you can hold it.',
-      costs: [{ res: 'fabric', amount: 4 }],
-      change: { mode: 'by', makes: [{ res: 'injury', amount: -1.5, worn: -0.6 }] },
-    },
-  ],
   shearing: [
     {
       id: 'shears', name: 'Iron shears',

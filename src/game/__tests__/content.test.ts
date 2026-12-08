@@ -95,6 +95,17 @@ describe('content', () => {
     }
   });
 
+  test('starters (only to get something going) have no upgrades: the upkeep ones sit on the node that keeps it alive', () => {
+    const starters = game.converters.filter((c) => c.def.starter);
+    expect(starters.map((c) => c.id).sort()).toEqual(['catch_fry', 'garden', 'start_fire', 'tame_sheep', 'wild_fermentation']);
+    for (const c of starters) {
+      expect(c.upgrades.map((u) => u.id), c.id).toEqual([]);
+      expect(game.upgrades.filter((u) => u.def.changes.some((ch) => ch.converter === c.id)).map((u) => u.id), c.id).toEqual([]);
+    }
+    // The Starter crock (the yeast dies slower) is on Feed starter, the node that keeps the Starter alive.
+    expect(game.upgrade('starter_crock').host?.id).toBe('feed_starter');
+  });
+
   test('a decay node only shows the rotting: per second what fades and what it turns into, and it changes nothing itself', () => {
     const g = new Game();
     const node = g.converters.find((c) => c.decaying)!;
@@ -155,6 +166,34 @@ describe('content', () => {
     expect(settle).toBeGreaterThan(290);
     expect(settle).toBeLessThan(310);
     expect(heat.resource.max).toBe(300);
+  });
+
+  test('iron takes the Furnace: the Fireplace touches the smelter\'s 200° at most, never steadily; the Furnace stays above it', () => {
+    // A fire gets its heat when a cycle ends and cools until the next one: it swings
+    // between its highest point (right after a load of wood, at most the limit) and
+    // that × what's left after a cycle of cooling.
+    const swing = (g: Game, id: string) => {
+      const c = g.converter(id);
+      const heat = g.fireOf(c)!;
+      const left = Math.exp(-heat.resource.fadeRate * c.cycleSeconds(1));
+      const high = Math.min(heat.resource.max, (heat.amount * c.def.throttle!.max) / (1 - left));
+      return { high, low: high * left };
+    };
+    const smelter = game.converter('iron_smelter').def.heat![0];
+    expect(smelter).toBe(200);
+    const bare = new Game();
+    const every = new Game();
+    for (let i = 0; i < 5; i++) for (const u of every.upgrades) if (!u.def.final && !u.bought && u.requirementsMet()) u.apply();
+    for (const g of [bare, every]) {
+      const fire = swing(g, 'fireplace');
+      expect(fire.high).toBeGreaterThanOrEqual(smelter); // it can be done...
+      expect(fire.low).toBeLessThan(smelter); // ...but not steadily
+    }
+    expect(every.resource('fire').max).toBe(210);
+    // Bricks are fine on the Fireplace, steadily (that's why the Furnace costs bricks).
+    expect(swing(bare, 'fireplace').low).toBeGreaterThanOrEqual(game.converter('brick_kiln').def.heat![0]);
+    bare.upgrade('build_furnace').apply();
+    expect(swing(bare, 'furnace').low).toBeGreaterThanOrEqual(smelter);
   });
 
   test('the Field: a third fallow settles the Soil at 50 (×2 harvest) for two thirds wheat or cotton, half fallow at 75, before and after every field upgrade', () => {

@@ -10,12 +10,15 @@
 //   --hours N      maximum game time of one run (default 500)
 //   --stuck N      give up after N hours without any purchase / discovery (default 24)
 //   --full         also print every run's timeline, node and resource statistics
+//   --patch FILE   play a patched copy of the content (see data.ts)
+//   --json         print the results as JSON (for scripts) instead of the table
 
 import { Game, TICKS_PER_SECOND } from '../game/engine.ts';
 import { restore, serialize, type SaveData } from '../game/save.ts';
 import { BOTS, knownResources, startAt } from './bots.ts';
 import { SEGMENTS } from './segments.ts';
 import { simulate, type Bot, type SimResult } from './simulate.ts';
+import { dataFromArgs } from './data.ts';
 
 const args = process.argv.slice(2);
 const arg = (name: string) => {
@@ -25,6 +28,8 @@ const arg = (name: string) => {
 const hours = Number(arg('hours') ?? 500);
 const stuckHours = Number(arg('stuck') ?? 24);
 const full = args.includes('--full');
+const json = args.includes('--json');
+const data = dataFromArgs(args);
 const wholeGame = args.includes('--game');
 const REFERENCE = 'micro';
 const botNames = arg('bot') ? [arg('bot')!] : Object.keys(BOTS).filter((n) => n !== 'idle' && (wholeGame || n !== REFERENCE));
@@ -94,38 +99,53 @@ interface Start {
 
 /** One bot plays one segment, from where the micro bot started it. */
 function playSegment(bot: Bot, index: number, start: Start | null): SimResult {
-  const game = new Game();
+  const game = new Game(data);
   if (start) restore(game, start.save);
   startAt(game, index, start?.known ?? []);
   return simulate(bot, { maxHours: hours, stuckHours, game, done: SEGMENTS[index].done });
 }
 
 const started = performance.now();
+/** A side message: stdout normally, stderr with --json (stdout is only the JSON then). */
+const note = (text: string) => (json ? console.error(text) : console.log(text));
+/** One run as plain data. */
+const runJson = (r: SimResult) => ({
+  finishTick: r.finishTick,
+  ticks: r.ticks,
+  stuck: r.stuck,
+  sleeps: r.sleeps,
+  purchases: r.purchases,
+});
 
 if (wholeGame) {
+  const runs: Record<string, ReturnType<typeof runJson>> = {};
   for (const name of botNames) {
-    const game = new Game();
+    const game = new Game(data);
     startAt(game, 0);
     const r = simulate(BOTS[name], { maxHours: hours, stuckHours, game });
-    report(r, `Bot "${name}", whole game: ${BOTS[name].description}`);
+    if (json) runs[name] = runJson(r);
+    else report(r, `Bot "${name}", whole game: ${BOTS[name].description}`);
   }
+  if (json) console.log(JSON.stringify({ mode: 'game', ticksPerSecond: TICKS_PER_SECOND, bots: runs }, null, 2));
 } else {
   const indexes = segmentIds.map((id) => SEGMENTS.findIndex((s) => s.id === id));
   const last = Math.max(...indexes);
 
   // The micro bot plays the real game up to the last segment asked for.
   const micro = BOTS[REFERENCE];
-  const game = new Game();
+  const game = new Game(data);
   startAt(game, 0);
   const starts: (Start | null)[] = [];
   const microTimes: (number | null)[] = [];
+  const microRuns: ReturnType<typeof runJson>[] = [];
   for (let i = 0; i <= last; i++) {
     starts.push(i === 0 ? null : { save: serialize(game, 0, 'sim'), known: knownResources(game) });
     const r = simulate(micro, { maxHours: hours, stuckHours, game, done: SEGMENTS[i].done });
     microTimes.push(r.finishTick);
-    if (full && indexes.includes(i)) report(r, `Bot "${REFERENCE}" (the real game), segment ${i + 1}: ${SEGMENTS[i].name} (${SEGMENTS[i].goal})`);
+    microRuns.push(runJson(r));
+    if (full && !json && indexes.includes(i)) report(r, `Bot "${REFERENCE}" (the real game), segment ${i + 1}: ${SEGMENTS[i].name} (${SEGMENTS[i].goal})`);
     if (r.finishTick === null) {
-      console.log(`${REFERENCE} / ${SEGMENTS[i].name}: ${r.stuck ? 'stuck' : 'not finished'} at ${time(r.ticks)}: the later segments can't start.`);
+      note(`${REFERENCE} / ${SEGMENTS[i].name}: ${r.stuck ? 'stuck' : 'not finished'} at ${time(r.ticks)}: the later segments can't start.`);
       break;
     }
   }
@@ -139,11 +159,18 @@ if (wholeGame) {
         if (index >= starts.length) return undefined;
         const r = playSegment(BOTS[name], index, starts[index]);
         const s = SEGMENTS[index];
-        if (full) report(r, `Bot "${name}", segment ${index + 1}: ${s.name} (${s.goal}), from the micro bot's game`);
-        else if (r.finishTick === null) console.log(`${name} / ${s.name}: ${r.stuck ? 'stuck' : 'not finished'} at ${time(r.ticks)}`);
+        if (full && !json) report(r, `Bot "${name}", segment ${index + 1}: ${s.name} (${s.goal}), from the micro bot's game`);
+        else if (r.finishTick === null) note(`${name} / ${s.name}: ${r.stuck ? 'stuck' : 'not finished'} at ${time(r.ticks)}`);
         return r.finishTick;
       }),
     );
+  }
+
+  if (json) {
+    const segments = indexes.map((i) => ({ id: SEGMENTS[i].id, name: SEGMENTS[i].name, goal: SEGMENTS[i].goal }));
+    const bots = Object.fromEntries([...results].map(([n, list]) => [n, list.map((t) => t ?? null)]));
+    const micro = indexes.map((i) => microRuns[i] ?? null);
+    console.log(JSON.stringify({ mode: 'segments', ticksPerSecond: TICKS_PER_SECOND, segments, micro, bots }, null, 2));
   }
 
   const names = [REFERENCE, ...botNames];
@@ -169,8 +196,10 @@ if (wholeGame) {
     const ref = sum(REFERENCE);
     lines.push('Total'.padEnd(first) + names.map((n) => cell(sum(n), ref, n === REFERENCE)).join(''));
   }
-  console.log(`\nGame time to each goal; every bot starts a segment from the ${REFERENCE} bot's game:\n`);
-  console.log(lines.join('\n'));
+  if (!json) {
+    console.log(`\nGame time to each goal; every bot starts a segment from the ${REFERENCE} bot's game:\n`);
+    console.log(lines.join('\n'));
+  }
 }
 
-console.log(`\n(simulated in ${((performance.now() - started) / 1000).toFixed(1)}s)`);
+note(`\n(simulated in ${((performance.now() - started) / 1000).toFixed(1)}s)`);

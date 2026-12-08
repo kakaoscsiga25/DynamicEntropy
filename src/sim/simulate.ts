@@ -44,6 +44,8 @@ export interface SimResult {
   finishTick: number | null;
   stuck: boolean;
   events: { tick: number; text: string }[];
+  /** Every upgrade bought, with the tick it was bought at. */
+  purchases: { id: string; tick: number }[];
   nodes: Map<string, NodeStats>;
   resources: Map<string, ResourceStats>;
   sleeps: number;
@@ -60,6 +62,7 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
   const wakeUp = game.converters.find((c) => c.id === 'wake_up');
 
   const events: SimResult['events'] = [];
+  const purchases: SimResult['purchases'] = [];
   const nodes = new Map<string, NodeStats>();
   const resources = new Map<string, ResourceStats>(
     game.resources.map((r) => [r.id, { name: r.name, ticksFull: 0, ticksEmpty: 0, sum: 0 }]),
@@ -84,6 +87,7 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
     }
     for (const id of game.boughtOrder.slice(bought)) {
       events.push({ tick: t, text: `bought ${game.upgrade(id).name}` });
+      purchases.push({ id, tick: t });
       lastProgress = t;
     }
 
@@ -126,5 +130,5 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
     }
   }
 
-  return { bot, ticks: Math.min(t + 1, maxTicks), finishTick, stuck, events, nodes, resources, sleeps, game };
+  return { bot, ticks: Math.min(t + 1, maxTicks), finishTick, stuck, events, purchases, nodes, resources, sleeps, game };
 }

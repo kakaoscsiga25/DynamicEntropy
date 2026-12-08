@@ -5,6 +5,8 @@
 //   upgrades.ts       upgrades in the Build and Research panels, in sections
 // Balance check: `npm run sim` plays the game with bots and reports timings;
 // `npm run balance` ranks the upgrades by how long their costs take (ideal world).
+// Both play a patched copy with `-- --patch FILE` (changed values as JSON, see
+// src/sim/data.ts) and print JSON for scripts with `-- --json`.
 
 import type { GameData, UpgradeDef } from '../defs.ts';
 import { EFFECTS, HEALTH, INJURY, REGIONS, RESOURCES } from './resources.ts';

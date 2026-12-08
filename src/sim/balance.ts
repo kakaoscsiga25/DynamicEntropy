@@ -76,11 +76,14 @@
 //                          share of time) and, forward, where their savings came from.
 //                          ID: the number in the tables (its place in the content),
 //                          or the content's id (bigger_field).
+//   --patch FILE           play a patched copy of the content (see data.ts)
+//   --json                 print both runs as JSON instead of the tables
 
 import { Game, TICKS_PER_SECOND, type Converter, type Recipe, type Upgrade } from '../game/engine.ts';
-import type { UpgradeDef } from '../game/defs.ts';
+import type { GameData, UpgradeDef } from '../game/defs.ts';
 import { DATA } from '../game/content/index.ts';
 import { maximize } from './lp.ts';
+import { dataFromArgs } from './data.ts';
 
 // ---------------------------------------------------------------- rules
 
@@ -150,8 +153,8 @@ const isFire = (c: Converter) => !!c.def.throttle && c.makes.some((r) => r.resou
 const needsEmbers = (c: Converter) => c.needs.some((r) => r.resource.def.heat && r.atLeast > 0);
 
 /** The game with these upgrades bought (and states reached), frozen in its ideal state. */
-export function buildWorld(bought: ReadonlySet<string>): World {
-  const game = new Game();
+export function buildWorld(bought: ReadonlySet<string>, data: GameData = DATA): World {
+  const game = new Game(data);
   // In content order: a node's upgrades build on each other in the order they're listed.
   for (const u of game.upgrades) if (bought.has(u.id)) u.apply();
   freeze(game);
@@ -187,7 +190,7 @@ function freeze(game: Game): void {
 
 /** Does this node take part in the waking world? */
 function counts(c: Converter): boolean {
-  if (c.locked || c.dreams || c.needsAsleep || c.def.decay || STARTERS.has(c.id)) return false;
+  if (c.locked || c.dreams || c.needsAsleep || c.def.decay || c.def.starter) return false;
   // Nodes that use up something bad (medicine, dressing wounds, the pump): with none of it, they can't run.
   return !c.needs.some((r) => r.amount > 0 && !r.optional && NEGATIVE.has(r.resource.id));
 }
@@ -654,13 +657,15 @@ interface Content {
   /** What must be bought before an upgrade: what it requires, and what builds the node it sits on. */
   before: (x: string) => string[];
   finalId: string | undefined;
+  /** The content these are from. */
+  data: GameData;
 }
 
-function content(): Content {
+function content(data: GameData): Content {
   // The upgrades, and the states the game has to get to (like upgrades without a price of their own).
-  const all = [...new Game().upgrades.map((u: Upgrade) => u.def), ...STATES];
+  const all = [...new Game(data).upgrades.map((u: Upgrade) => u.def), ...STATES];
   const byId = new Map(all.map((u) => [u.id, u]));
-  const finalWorld = buildWorld(new Set(all.map((u) => u.id)));
+  const finalWorld = buildWorld(new Set(all.map((u) => u.id)), data);
   const canMake = producible(finalWorld);
   const sleepSide = new Set(
     finalWorld.game.resources.map((r) => r.id).filter((id) => id !== STAMINA && !canMake.has(id) && all.some((u) => u.costs.some((c) => c.res === id))),
@@ -681,6 +686,7 @@ function content(): Content {
     waking,
     before,
     finalId: all.find((u) => u.final)?.id,
+    data,
   };
 }
 
@@ -691,24 +697,24 @@ function content(): Content {
  * needs. In a chain only the last one: what an upgrade's other needs already
  * need is left out.
  */
-export function dependencies(): Map<string, string[]> {
-  const { all, byId, finalWorld, waking, before, ranked } = content();
+export function dependencies(data: GameData = DATA): Map<string, string[]> {
+  const { all, byId, finalWorld, waking, before, ranked } = content(data);
   const everything = new Set(all.map((u) => u.id));
   const baseMax = new Map(finalWorld.game.resources.map((r) => [r.id, r.def.max]));
   const direct = new Map(ranked.map((x) => [x, new Set(before(x))]));
   // Upgrades that make something possible (a node, a new output, a state) are checked without
   // themselves too: when you pay for the Furnace, it can't make its own bricks yet.
   const nodeMakes = (id: string) => {
-    const d = DATA.converters.find((c) => c.id === id);
+    const d = data.converters.find((c) => c.id === id);
     return new Set([...(d?.makes ?? []), ...(d?.parts ?? []).flatMap((p) => p.makes ?? [])].map((r) => r.res));
   };
   const enables = (u: UpgradeDef) =>
-    isState(u.id) || DATA.converters.some((c) => c.requires === u.id) || u.changes.some((ch) => (ch.makes ?? []).some((r) => (r.amount ?? 0) > 0 && !nodeMakes(ch.converter).has(r.res)));
+    isState(u.id) || data.converters.some((c) => c.requires === u.id) || u.changes.some((ch) => (ch.makes ?? []).some((r) => (r.amount ?? 0) > 0 && !nodeMakes(ch.converter).has(r.res)));
   const enablers = new Set(ranked.filter((x) => enables(byId.get(x)!)));
   const without = (out: string[]) => {
     const bought = new Set(everything);
     for (const o of out) bought.delete(o);
-    return { bought, reach: producible(buildWorld(bought)) };
+    return { bought, reach: producible(buildWorld(bought, data)) };
   };
   for (const y of ranked) {
     const base = without([y]);
@@ -743,8 +749,15 @@ export function dependencies(): Map<string, string[]> {
   return result;
 }
 
-export function buildStack(onStep?: (step: number, total: number) => void): StackResult {
-  const { all, byId, finalWorld, sleepSide, sleepOnly, waking, before, finalId, ranked: ids } = content();
+/** What a run is played on, and who's told how far it got. */
+export interface RunOptions {
+  /** The content (default: the game's own; see data.ts for patched copies). */
+  data?: GameData;
+  onStep?: (step: number, total: number) => void;
+}
+
+export function buildStack({ data = DATA, onStep }: RunOptions = {}): StackResult {
+  const { all, byId, finalWorld, sleepSide, sleepOnly, waking, before, finalId, ranked: ids } = content(data);
   const ranked = new Set(ids);
   const world = new Set(ranked);
   const baseMax = new Map(finalWorld.game.resources.map((r) => [r.id, r.def.max]));
@@ -765,7 +778,7 @@ export function buildStack(onStep?: (step: number, total: number) => void): Stac
     if (!w) {
       const bought = new Set(world);
       for (const o of out) bought.delete(o);
-      w = buildWorld(bought);
+      w = buildWorld(bought, data);
       worlds.set(key, w);
     }
     return w;
@@ -902,8 +915,8 @@ export interface ForwardResult {
   stuck: string[];
 }
 
-export function buildForward(onStep?: (step: number, total: number) => void): ForwardResult {
-  const { byId, sleepSide, waking, before, finalId, ranked } = content();
+export function buildForward({ data = DATA, onStep }: RunOptions = {}): ForwardResult {
+  const { byId, sleepSide, waking, before, finalId, ranked } = content(data);
   const costRes = [...new Set(ranked.flatMap((id) => byId.get(id)!.costs.filter(waking).map((c) => c.res)))];
   const milestones = MILESTONES.filter((m) => ranked.includes(m));
   const bought = new Set<string>();
@@ -931,7 +944,7 @@ export function buildForward(onStep?: (step: number, total: number) => void): Fo
 
   while (bought.size < ranked.length) {
     onStep?.(bought.size, ranked.length);
-    let world = buildWorld(bought);
+    let world = buildWorld(bought, data);
     let bg = background(world, costRes);
     shares.push(bg.share);
     const open = milestones.filter((m) => !bought.has(m));
@@ -940,7 +953,7 @@ export function buildForward(onStep?: (step: number, total: number) => void): Fo
     const withSet = (ms: string[]): World => {
       const key = [...ms].sort().join(',');
       if (!key) return world;
-      if (!worlds.has(key)) worlds.set(key, buildWorld(new Set([...bought, ...ms])));
+      if (!worlds.has(key)) worlds.set(key, buildWorld(new Set([...bought, ...ms]), data));
       return worlds.get(key)!;
     };
     const left = ranked.filter((x) => !bought.has(x) && !open.includes(x));
@@ -1001,7 +1014,7 @@ export function buildForward(onStep?: (step: number, total: number) => void): Fo
       const me = measure(world, byId.get(m)!, sleepSide, savings);
       me.milestone = { by: pick.e.id, why };
       buy(me, world, bg);
-      world = buildWorld(bought);
+      world = buildWorld(bought, data);
       bg = background(world, costRes);
     }
     buy(measure(world, byId.get(pick.e.id)!, sleepSide, savings), world, bg);
@@ -1083,24 +1096,69 @@ function savingsStory(e: Entry, order: Entry[]): string[] {
 }
 
 /** Every upgrade's number (ID): its place in the content, 1, 2, 3... (changes if the content's order changes). */
-export function upgradeNumbers(): Map<string, number> {
-  return new Map(new Game().upgrades.map((u, i) => [u.id, i + 1]));
+export function upgradeNumbers(data: GameData = DATA): Map<string, number> {
+  return new Map(new Game(data).upgrades.map((u, i) => [u.id, i + 1]));
+}
+
+/** Both runs as plain data (for scripts: --json). */
+export function toJson(data: GameData, result: StackResult, forward: ForwardResult) {
+  const ids = upgradeNumbers(data);
+  const deps = dependencies(data);
+  const entry = (e: Entry, i: number) => ({
+    place: i + 1,
+    id: e.id,
+    number: ids.get(e.id) ?? null,
+    name: e.name,
+    kind: isState(e.id) ? 'state' : e.milestone ? 'milestone' : 'upgrade',
+    needs: deps.get(e.id) ?? [],
+    ticks: Number.isFinite(e.ticks) ? e.ticks : null,
+    clock: e.clock ?? null,
+    stamina: e.stamina,
+    milestone: e.milestone ?? null,
+    costs: e.rows.map((r) => ({
+      res: r.res,
+      amount: r.amount,
+      kind: r.kind,
+      ticks: Number.isFinite(r.ticks) ? r.ticks : null,
+      fromNothing: Number.isFinite(r.full) ? r.full : null,
+      saved: r.saved,
+      addsUpWith: e.groups.find((g) => g.includes(r) && g.length > 1)?.filter((o) => o !== r).map((o) => o.res) ?? [],
+    })),
+    flags: e.flags,
+  });
+  return {
+    ticksPerSecond: TICKS_PER_SECOND,
+    backward: result.order.map(entry),
+    forward: {
+      order: forward.order.map(entry),
+      backgroundShares: forward.shares,
+      stuck: forward.stuck,
+      end: forward.order[forward.order.length - 1]?.clock ?? null,
+    },
+    sleepSide: [...result.sleepSide],
+    leftOut: result.sleepOnly.map((u) => u.id),
+  };
 }
 
 function main() {
   const args = process.argv.slice(2);
   const explainArg = args.includes('--explain') ? (args[args.indexOf('--explain') + 1] ?? '') : undefined;
   const started = Date.now();
-  const ids = upgradeNumbers();
+  const data = dataFromArgs(args);
+  const ids = upgradeNumbers(data);
   const idOf = (id: string) => (isState(id) ? '◆' : String(ids.get(id) ?? '?'));
-  const deps = dependencies();
+  const deps = dependencies(data);
   const needsOf = (id: string) => (deps.get(id) ?? []).map(idOf).sort((a, b) => (Number(a) || 0) - (Number(b) || 0)).join(',') || '-';
   const needsW = Math.max(5, ...[...deps.keys()].map((id) => needsOf(id).length));
   const tty = process.stderr.isTTY;
   const progress = (label: string) => (step: number, total: number) => tty && process.stderr.write(`\r  ${label}... ${step}/${total}   `);
-  const result = buildStack(progress('backward'));
-  const forward = buildForward(progress('forward'));
+  const result = buildStack({ data, onStep: progress('backward') });
+  const forward = buildForward({ data, onStep: progress('forward') });
   if (tty) process.stderr.write('\r' + ' '.repeat(40) + '\r');
+  if (args.includes('--json')) {
+    console.log(JSON.stringify(toJson(data, result, forward), null, 2));
+    return;
+  }
   const { order, sleepOnly, sleepSide } = result;
 
   const out: string[] = [];

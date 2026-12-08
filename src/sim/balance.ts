@@ -114,6 +114,101 @@ const isState = (id: string) => STATES.some((s) => s.id === id);
 
 /** Milestones (states first): placed where the game first really needs them, not by their own cost. */
 export const MILESTONES = [STABLE_FIRE, 'build_furnace'];
+
+/**
+ * The pump works only while you're awake (it takes Stamina), the water seeps in
+ * at night too: it pumps about half the time.
+ */
+export const PUMP_AWAKE = 0.5;
+
+/** The milestones of a content: the ones above, and the pump steps that keep the mine dry. */
+export function milestonesOf(data: GameData, pumpAwake = PUMP_AWAKE): string[] {
+  return [...MILESTONES, ...(floodPlan(data, pumpAwake)?.steps ?? [])];
+}
+
+// ---------------------------------------------------------------- the mine floods
+
+/**
+ * A mine that floods: it digs deeper as it goes (more ore down there), and only
+ * works while the water in it stays low; the water seeps in faster the deeper
+ * it is, a pump takes it out, and the pump's upgrades (steps) pump more. The
+ * ideal world doesn't see this (bad things like the water are 0 there), so the
+ * pump steps are milestones placed by depth: a step is needed once the ore the
+ * upgrades take (in all, so far) digs the mine deeper than the pump keeps dry.
+ */
+export interface FloodPlan {
+  /** The pump's steps, in order. */
+  steps: string[];
+  /** How deep the mine stays dry, and the ore it has given by then, with 0, 1, 2... steps. */
+  depthDry: number[];
+  oreDry: number[];
+  /** Ore in one of a resource (iron: 2, a tool: 4). */
+  ore: Map<string, number>;
+  /** How deep the mine is after giving this much ore. */
+  depth(ore: number): number;
+}
+
+export function floodPlan(data: GameData, pumpAwake = PUMP_AWAKE): FloodPlan | null {
+  const seconds = (c: { cycle?: number }) => c.cycle ?? 1;
+  for (const mine of data.converters) {
+    const g = mine.growth;
+    if (!g || g.shape === 'logistic') continue;
+    const dig = mine.makes.find((m) => m.res === g.res && m.byproduct && (m.amount ?? 0) > 0);
+    const dry = mine.needs.find((n) => !n.amount && n.atMost !== undefined);
+    const out = mine.makes.find((m) => !m.byproduct && (m.amount ?? 0) > 0);
+    if (!dig || !dry || !out) continue;
+    const water = dry.res;
+    const seep = data.converters.find((c) => c.growth?.res === g.res && c !== mine && c.makes.some((m) => m.res === water));
+    const pump = data.converters.find((c) => c.needs.some((n) => n.res === water && (n.amount ?? 0) > 0));
+    if (!seep || !pump) continue;
+    // Water per second for every meter; what the pump takes out per second, with each step.
+    const perMeter = ((seep.makes.find((m) => m.res === water)!.amount ?? 0) * (seep.growth!.perUnit ?? 0)) / seconds(seep);
+    const pumpLine = (list: { res: string; amount?: number }[] | undefined) => (list ?? []).find((n) => n.res === water)?.amount ?? 0;
+    const steps = data.upgrades.filter((u) => u.changes.some((ch) => ch.converter === pump.id && pumpLine(ch.needs) > 0));
+    let rate = pumpLine(pump.needs) / seconds(pump);
+    const deepest = data.resources.find((r) => r.id === g.res)?.max ?? Infinity;
+    const depthDry = [Math.min(deepest, (pumpAwake * rate) / perMeter)];
+    for (const u of steps) {
+      rate += pumpLine(u.changes.find((ch) => ch.converter === pump.id)!.needs) / seconds(pump);
+      depthDry.push(Math.min(deepest, (pumpAwake * rate) / perMeter));
+    }
+    // Ore given by the time it's that deep: every cycle `a` ore × (1 + k·depth), `b` deeper.
+    const a = out.amount!;
+    const b = dig.amount!;
+    const k = g.perUnit ?? 0;
+    const oreAt = (d: number) => (a / b) * (d + (k * d * d) / 2);
+    const depth = (o: number) => (k > 0 ? (-1 + Math.sqrt(1 + (2 * k * o * b) / a)) / k : (o * b) / a);
+    // Ore in a unit of a resource: through the main makers (iron: the smelter's 2 ore).
+    const ore = new Map<string, number>([[out.res, 1]]);
+    const oreIn = (res: string, depthLeft = 4): number => {
+      if (ore.has(res)) return ore.get(res)!;
+      if (depthLeft === 0) return 0;
+      const maker = data.converters.find((c) => !c.decay && c.makes.some((m) => m.res === res && !m.byproduct && (m.amount ?? 0) > 0));
+      if (!maker) return 0;
+      const made = maker.makes.find((m) => m.res === res)!.amount!;
+      const total = maker.needs.reduce((s, n) => s + (n.amount ?? 0) * oreIn(n.res, depthLeft - 1), 0) / made;
+      return total;
+    };
+    for (const r of new Set(data.upgrades.flatMap((u) => u.costs.map((c) => c.res)))) {
+      const v = oreIn(r);
+      if (v > 0) ore.set(r, v);
+    }
+    return { steps: steps.map((u) => u.id), depthDry, oreDry: depthDry.map(oreAt), ore, depth };
+  }
+  return null;
+}
+
+/** Ore an upgrade's costs take (through iron and tools). */
+const oreOf = (flood: FloodPlan | null, u: UpgradeDef | undefined) => (flood && u ? u.costs.reduce((s, c) => s + c.amount * (flood.ore.get(c.res) ?? 0), 0) : 0);
+
+/** The pump steps needed for this much ore (in all), on top of the ones bought; and why. */
+function pumpNeeds(flood: FloodPlan | null, ore: number, level: number): { steps: string[]; why: string } {
+  if (!flood) return { steps: [], why: '' };
+  let need = level;
+  while (need < flood.steps.length && flood.oreDry[need] < ore) need++;
+  const why = `the mine would flood: ${Math.round(flood.depth(ore))} m deep, the pump keeps ${Math.round(flood.depthDry[level])} m dry`;
+  return { steps: flood.steps.slice(level, need), why };
+}
 /** "Really needs" a milestone: without it, a cost takes more than this many times longer (or can't be made). */
 export const MILESTONE_NEED = 100;
 
@@ -763,10 +858,12 @@ export function dependencies(data: GameData = DATA): Map<string, string[]> {
 export interface RunOptions {
   /** The content (default: the game's own; see data.ts for patched copies). */
   data?: GameData;
+  /** How much of the time the mine's pump works (see PUMP_AWAKE). */
+  pumpAwake?: number;
   onStep?: (step: number, total: number) => void;
 }
 
-export function buildStack({ data = DATA, onStep }: RunOptions = {}): StackResult {
+export function buildStack({ data = DATA, pumpAwake = PUMP_AWAKE, onStep }: RunOptions = {}): StackResult {
   const { all, byId, finalWorld, sleepSide, sleepOnly, waking, before, finalId, ranked: ids } = content(data);
   const ranked = new Set(ids);
   const world = new Set(ranked);
@@ -794,7 +891,8 @@ export function buildStack({ data = DATA, onStep }: RunOptions = {}): StackResul
     return w;
   };
 
-  const milestones = MILESTONES.filter((m) => ranked.has(m));
+  const flood = floodPlan(data, pumpAwake);
+  const milestones = milestonesOf(data, pumpAwake).filter((m) => ranked.has(m));
   /** Per milestone: what needed it at the last look (checked first next time). */
   const needer = new Map<string, { by: string; why: string }>();
   /** Does anything left in the world still really need milestone m? And the biggest slowdown without it otherwise. */
@@ -803,6 +901,14 @@ export function buildStack({ data = DATA, onStep }: RunOptions = {}): StackResul
     for (const x of others) {
       const why = structuralNeed(byId.get(x)!, before(x), m);
       if (why) return { need: { by: x, why } };
+    }
+    // A pump step: the ore of everything still left (it all comes before) digs too deep without it.
+    const step = flood?.steps.indexOf(m) ?? -1;
+    if (step >= 0) {
+      const ore = others.reduce((s, x) => s + oreOf(flood, byId.get(x)), 0);
+      const { steps, why } = pumpNeeds(flood, ore, step);
+      const by = [...others].reverse().find((x) => oreOf(flood, byId.get(x)) > 0);
+      if (steps.length && by) return { need: { by, why } };
     }
     const last = needer.get(m)?.by;
     const check = last && ranked.has(last) ? [last, ...others.filter((x) => x !== last)] : others;
@@ -925,10 +1031,13 @@ export interface ForwardResult {
   stuck: string[];
 }
 
-export function buildForward({ data = DATA, onStep }: RunOptions = {}): ForwardResult {
+export function buildForward({ data = DATA, pumpAwake = PUMP_AWAKE, onStep }: RunOptions = {}): ForwardResult {
   const { byId, sleepSide, waking, before, finalId, ranked } = content(data);
   const costRes = [...new Set(ranked.flatMap((id) => byId.get(id)!.costs.filter(waking).map((c) => c.res)))];
-  const milestones = MILESTONES.filter((m) => ranked.includes(m));
+  const flood = floodPlan(data, pumpAwake);
+  const milestones = milestonesOf(data, pumpAwake).filter((m) => ranked.includes(m));
+  /** Ore the upgrades bought so far took (how deep the mine is). */
+  let ore = 0;
   const bought = new Set<string>();
   const savings = new Map<string, number>();
   const order: Entry[] = [];
@@ -946,6 +1055,7 @@ export function buildForward({ data = DATA, onStep }: RunOptions = {}): ForwardR
     }
     for (const r of e.rows) if (r.saved > 0) savings.set(r.res, (savings.get(r.res) ?? 0) - r.saved);
     clock += e.ticks;
+    ore += oreOf(flood, byId.get(e.id));
     e.clock = clock;
     e.trickle = bg.rate;
     order.push(e);
@@ -982,6 +1092,12 @@ export function buildForward({ data = DATA, onStep }: RunOptions = {}): ForwardR
       for (const m of open) {
         const why = structuralNeed(def, before(x), m) ?? (x === finalId ? 'the final upgrade comes last' : null);
         if (why) must.set(m, why);
+      }
+      // The pump steps its ore needs, so the mine doesn't flood.
+      if (flood) {
+        const level = flood.steps.filter((step) => bought.has(step)).length;
+        const pumps = pumpNeeds(flood, ore + oreOf(flood, def), level);
+        for (const step of pumps.steps) if (open.includes(step) && !must.has(step)) must.set(step, pumps.why);
       }
       // The fewest milestones that make its cost possible (not over 100× slower than with all of
       // them), and that can be bought first. (Two can do the same: bricks from either fire.)

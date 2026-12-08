@@ -6,7 +6,8 @@ import {
   buildStack,
   buildWorld,
   dependencies,
-  MILESTONES,
+  floodPlan,
+  milestonesOf,
   STABLE_FIRE,
   STARTERS,
   STATES,
@@ -55,14 +56,18 @@ function expectValidOrder(order: Entry[]) {
   for (const e of order) expect(e.ticks, e.id).toBeLessThan(Infinity);
 }
 
-/** A milestone comes right before the first upgrade that needs it. */
+/** A milestone comes right before the first upgrade that needs it (other milestones it needs may come in between). */
 function expectMilestones(order: Entry[]) {
-  for (const m of MILESTONES) {
+  const milestones = milestonesOf(DATA);
+  for (const m of milestones) {
     const i = order.findIndex((e) => e.id === m);
     expect(i, m).toBeGreaterThanOrEqual(0);
     const e = order[i];
     expect(e.milestone, m).toBeDefined();
-    if (e.milestone!.by) expect(order[i + 1].id, m).toBe(e.milestone!.by);
+    if (!e.milestone!.by) continue;
+    const by = order.findIndex((x) => x.id === e.milestone!.by);
+    expect(by, m).toBeGreaterThan(i);
+    for (const between of order.slice(i + 1, by)) expect(milestones, `${m} … ${e.milestone!.by}`).toContain(between.id);
   }
 }
 
@@ -111,6 +116,21 @@ describe('balance runs', () => {
   test('backward: a valid game order, every upgrade (and state) ranked or left out', () => {
     expectValidOrder(backward.order);
     expect(backward.order.length + backward.sleepOnly.length).toBe(DATA.upgrades.length + STATES.length);
+  });
+
+  test('the mine never floods: before an upgrade, the pump steps for the ore of everything up to it (both runs)', () => {
+    const flood = floodPlan(DATA)!;
+    expect(flood.steps).toEqual(['clay_pipes', 'bigger_pump', 'double_pump', 'pump_house']);
+    for (const order of [backward.order, forward.order]) {
+      let ore = 0;
+      let steps = 0;
+      for (const e of order) {
+        if (flood.steps.includes(e.id)) steps++;
+        const u = DATA.upgrades.find((x) => x.id === e.id);
+        ore += u ? u.costs.reduce((s, c) => s + c.amount * (flood.ore.get(c.res) ?? 0), 0) : 0;
+        expect(ore, `${e.id}: ${Math.round(flood.depth(ore))} m with ${steps} pump steps`).toBeLessThanOrEqual(flood.oreDry[steps] + 1e-9);
+      }
+    }
   });
 
   test('iron only after the Furnace, anything that needs heat only after the stable fire (both runs)', () => {

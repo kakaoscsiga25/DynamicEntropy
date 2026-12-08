@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { Game, TICKS_PER_SECOND } from '../game/engine.ts';
 import { DATA } from '../game/content/index.ts';
 import type { GameData } from '../game/defs.ts';
-import { bestRate, buildForward, buildWorld, isInnovation, NEGATIVE, producible, STAMINA, STATES } from './balance.ts';
+import { bestRate, buildForward, buildWorld, floodPlan, isInnovation, NEGATIVE, producible, STAMINA, STATES } from './balance.ts';
 import { ordered, startAt } from './bots.ts';
 import { loadPatch, patchData, type Patch } from './data.ts';
 import { simulate, type SimResult } from './simulate.ts';
@@ -62,6 +62,7 @@ export interface Rules {
     stall: { iterations: number; improve: number };
     run: { hours: number; stuckHours: number };
   };
+  mine: { pumpAwake: number };
   finalStorage: { range: Band };
   locked: { node?: string; res?: string; upgrade?: string; why: string }[];
 }
@@ -237,6 +238,8 @@ export interface Judged {
   miss: number;
   waitedFor: string | null;
   switches: number;
+  /** Nodes found while it was waited for (a pause: time to understand them). */
+  found: string[];
 }
 
 export interface Verdict {
@@ -307,10 +310,13 @@ export function judge(run: SimResult, order: string[], data: GameData, rules: Ru
     const def = defs.get(p.id)!;
     const wait = (p.since - p.asleep) / TICKS_PER_SECOND;
     clock += wait;
+    // A pause: right after an innovation, or a new node turned up while it was waited for.
+    const found = run.discoveries.filter((d) => d.tick > 0 && d.tick > p.tick - p.since && d.tick <= p.tick).map((d) => d.id);
+    const pause = (previous !== null && innovations.has(previous)) || found.length > 0;
     const free = !def.costs.some((c) => c.res !== STAMINA && c.amount > 0);
-    const kind: Kind = free ? 'free' : def.final ? 'final' : big.has(p.id) ? 'big' : previous && innovations.has(previous) ? 'pause' : 'small';
+    const kind: Kind = free ? 'free' : def.final ? 'final' : big.has(p.id) ? 'big' : pause ? 'pause' : 'small';
     const band: Band = kind === 'free' ? [0, Infinity] : T[kind].wait;
-    judged.push({ id: p.id, name: def.name, kind, wait, clock, band, target: wait, miss: kind === 'free' ? 0 : outOf(wait, band), waitedFor: p.waitedFor, switches: p.switches });
+    judged.push({ id: p.id, name: def.name, kind, wait, clock, band, target: wait, miss: kind === 'free' ? 0 : outOf(wait, band), waitedFor: p.waitedFor, switches: p.switches, found });
     previous = p.id;
   }
   // The waits aimed for: the same position in every band, so that they add up to the middle of the game's time...
@@ -415,6 +421,29 @@ function random(seed: number) {
   };
 }
 
+/**
+ * The pump steps put where the prices of now need them: right before the
+ * upgrade whose ore (with everything before it) would dig the mine deeper than
+ * the pump keeps dry (the rest of the order stays as it is). Prices change the
+ * ore the upgrades take, so a fixed order would leave the pump behind.
+ */
+export function placePumps(order: string[], data: GameData, pumpAwake: number): string[] {
+  const flood = floodPlan(data, pumpAwake);
+  if (!flood) return order;
+  const defs = new Map(data.upgrades.map((u) => [u.id, u]));
+  const out: string[] = [];
+  let ore = 0;
+  let level = 0;
+  for (const id of order.filter((x) => !flood.steps.includes(x))) {
+    const u = defs.get(id);
+    const add = u ? u.costs.reduce((sum, c) => sum + c.amount * (flood.ore.get(c.res) ?? 0), 0) : 0;
+    while (level < flood.steps.length && (ore + add > flood.oreDry[level] || u?.final)) out.push(flood.steps[level++]);
+    out.push(id);
+    ore += add;
+  }
+  return [...out, ...flood.steps.slice(level)];
+}
+
 /** Plays the order on the content. */
 export function play(data: GameData, order: string[], rules: Rules): SimResult {
   const game = new Game(data);
@@ -434,7 +463,8 @@ export function autoBalance(opts: {
   const rules = opts.rules ?? loadRules();
   const start = opts.start ?? DATA;
   const rand = random(opts.seed ?? 1);
-  const first = buildForward({ data: start });
+  const pumpAwake = rules.mine.pumpAwake;
+  const first = buildForward({ data: start, pumpAwake });
   const firstOrder = first.order.map((e) => e.id);
   const t = tunables(start, rules, firstOrder);
   const big = bigOnes(start, firstOrder, rules.targets.bigShare.share);
@@ -450,8 +480,8 @@ export function autoBalance(opts: {
 
   for (let n = 1; n <= opts.iterations; n++) {
     const data = patchData(patchFor(state, t), start);
-    const forward = opts.reorder && n > 1 ? buildForward({ data }) : first;
-    const order = forward.order.map((e) => e.id);
+    const forward = opts.reorder && n > 1 ? buildForward({ data, pumpAwake }) : first;
+    const order = placePumps(forward.order.map((e) => e.id), data, pumpAwake);
     const run = play(data, order, rules);
     const verdict = judge(run, order, data, rules, big, forward.stuck.length);
     verdicts.push(verdict);
@@ -761,7 +791,8 @@ async function main() {
   for (const j of v.judged) {
     if (j.kind === 'free') continue;
     const mark = j.miss === 0 ? ' ' : j.wait > j.band[1] ? '↑' : '↓';
-    console.log(`  ${mark} ${j.name.slice(0, 32).padEnd(32)} ${j.kind.padEnd(5)} ${clock(j.wait).padStart(8)}  ${clock(j.target).padStart(8)}  ${clock(j.band[0])}-${clock(j.band[1])}  ${j.waitedFor ?? '-'}`);
+    const found = j.found.length ? `  (found ${j.found.join(', ')})` : '';
+    console.log(`  ${mark} ${j.name.slice(0, 32).padEnd(32)} ${j.kind.padEnd(5)} ${clock(j.wait).padStart(8)}  ${clock(j.target).padStart(8)}  ${clock(j.band[0])}-${clock(j.band[1])}  ${(j.waitedFor ?? '-').padEnd(10)}${found}`);
   }
   console.log('  (↑: waits longer than its band, ↓: shorter)');
   console.log('');

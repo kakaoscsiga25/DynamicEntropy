@@ -67,6 +67,8 @@ export interface SimResult {
   purchases: Purchase[];
   /** Ticks asleep, in all. */
   asleepTicks: number;
+  /** Nodes found during the play (not the ones there at the start), with the tick. */
+  discoveries: { id: string; tick: number }[];
   nodes: Map<string, NodeStats>;
   resources: Map<string, ResourceStats>;
   sleeps: number;
@@ -97,6 +99,7 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
 
   const events: SimResult['events'] = [];
   const purchases: Purchase[] = [];
+  const discoveries: SimResult['discoveries'] = [];
   // Since the previous purchase: ticks asleep, switches and other setting changes.
   let lastPurchase = 0;
   let asleep = 0;
@@ -166,6 +169,7 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
 
     for (const id of game.tick()) {
       events.push({ tick: t, text: `discovered ${game.converter(id).name}` });
+      discoveries.push({ id, tick: t });
       lastProgress = t;
     }
 
@@ -217,5 +221,5 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
     }
   }
 
-  return { bot, ticks: Math.min(t + 1, maxTicks), finishTick, stuck, events, purchases, asleepTicks, nodes, resources, sleeps, game };
+  return { bot, ticks: Math.min(t + 1, maxTicks), finishTick, stuck, events, purchases, asleepTicks, discoveries, nodes, resources, sleeps, game };
 }

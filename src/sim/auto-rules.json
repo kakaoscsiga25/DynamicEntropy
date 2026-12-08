@@ -3,7 +3,7 @@
   "targets": {
     "small": { "wait": [20, 40], "why": "an ordinary upgrade: the player always has something to want soon" },
     "big": { "wait": [60, 180], "why": "a big-impact upgrade (the top quarter by impact, and every innovation): up to 2-3 minutes" },
-    "pause": { "wait": [60, 120], "why": "right after an innovation: time to understand the new thing and play with it" },
+    "pause": { "wait": [60, 120], "why": "right after an innovation, or while a new node turns up: time to understand the new thing and play with it" },
     "final": { "wait": [300, 900], "why": "the final upgrade: 5-15 minutes" },
     "game": { "time": [5400, 7200], "why": "the whole game without sleep: 1.5-2 hours" },
     "furnace": { "at": [0.667, 0.75], "why": "the Furnace is built at 2/3-3/4 of the game (awake time)" },
@@ -18,6 +18,7 @@
     "stall": { "iterations": 3, "improve": 0.05, "why": "no 5% better in 3 iterations: back to before them, with new random step sizes (0.5-1.5x)" },
     "run": { "hours": 30, "stuckHours": 3, "why": "one play of the ordered bot: at most this long (game time), given up after this long without a purchase" }
   },
+  "mine": { "pumpAwake": 0.5, "why": "the pump works only while you're awake (about half the time), the water seeps in at night too: the pump steps come by how deep the ore of the upgrades digs" },
   "finalStorage": { "range": [1.2, 1.5], "why": "content test: waking up needs 120-150% of what the storage holds at first" },
   "locked": [
     { "node": "fertilize", "why": "content test: Fertilize makes 1 Soil a cycle, a bit less than the Field uses at most" },

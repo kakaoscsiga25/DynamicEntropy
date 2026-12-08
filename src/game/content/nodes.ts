@@ -502,7 +502,7 @@ export const NODES: ConverterDef[] = [
   {
     id: 'brick_kiln', name: 'Brick kiln', region: 'fire_clay', x: 1690, y: 230, cycle: 2, heat: [160, 260],
     needs: [{ res: 'clay', amount: 2 }],
-    makes: [{ res: 'brick', amount: 1 }],
+    makes: [{ res: 'brick', amount: 1.46 }],
   },
   {
     id: 'soap_maker', name: 'Soap maker', region: 'fire_clay', x: 1690, y: 400, cycle: 4, heat: [40, 120],
@@ -674,7 +674,7 @@ export const NODES: ConverterDef[] = [
       { res: 'stamina', amount: 2 },
       SHEARING.need,
     ],
-    makes: [{ res: 'wool', amount: 1 }, SHEARING.make],
+    makes: [{ res: 'wool', amount: 1.29 }, SHEARING.make],
   },
   {
     // More sheep, more milk (×1 at 4 sheep, up to ×2.6 at 20). It goes off fast.

@@ -57,14 +57,14 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   journal: [
     {
       id: 'bound_journal', name: 'Bound journal', text: 'Small handwriting.',
-      costs: [{ res: 'paper', amount: 10 }, { res: 'fabric', amount: 5 }],
+      costs: [{ res: 'paper', amount: 12.7 }, { res: 'fabric', amount: 6.35 }],
       change: { mode: 'by', needs: [{ res: 'paper', amount: -0.25 }] },
     },
   ],
   wash: [
     {
       id: 'tub', name: 'Wooden tub',
-      costs: [{ res: 'wood', amount: 15 }],
+      costs: [{ res: 'wood', amount: 14.4 }],
       change: { mode: 'by', makes: [{ res: 'hygiene', amount: 10 }] },
     },
   ],
@@ -73,21 +73,21 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   take_medicine: [
     {
       id: 'sickbed', name: 'Sickbed', text: 'Rest helps the medicine work: one dose cures more.',
-      costs: [{ res: 'hay', amount: 15 }, { res: 'fabric', amount: 5 }],
+      costs: [{ res: 'hay', amount: 11.4 }, { res: 'fabric', amount: 3.8 }],
       change: { mode: 'by', needs: [{ res: 'disease', amount: 0.5, atLeast: 0.5 }] },
     },
   ],
   crush_herbs: [
     {
       id: 'mortar', name: 'Mortar and pestle',
-      costs: [{ res: 'stone', amount: 10 }],
+      costs: [{ res: 'stone', amount: 33.7 }],
       change: { mode: 'by', makes: [{ res: 'medicine', amount: 0.15 }] },
     },
   ],
   brew_remedy: [
     {
       id: 'clay_pot', name: 'Clay pot', text: 'A proper pot: more medicine from the same herbs.',
-      costs: [{ res: 'clay', amount: 10 }],
+      costs: [{ res: 'clay', amount: 70.5 }],
       change: { mode: 'by', makes: [{ res: 'medicine', amount: 1 }] },
     },
   ],
@@ -101,7 +101,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   dress_wounds: [
     {
       id: 'splints', name: 'Splints', text: 'One bandage helps more.',
-      costs: [{ res: 'wood', amount: 5 }, { res: 'fabric', amount: 5 }],
+      costs: [{ res: 'wood', amount: 18.7 }, { res: 'fabric', amount: 18.7 }],
       change: { mode: 'by', needs: [{ res: 'injury', amount: 0.5, atLeast: 0.5 }] },
     },
   ],
@@ -110,14 +110,14 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   gather_fruit: [
     {
       id: 'basket', name: 'Wicker basket',
-      costs: [{ res: 'plant', amount: 15 }],
+      costs: [{ res: 'plant', amount: 90 }],
       change: { mode: 'by', makes: [{ res: 'fruit', amount: 2 }] },
     },
   ],
   water_source: [
     {
       id: 'built_road', name: 'Gravel path',
-      costs: [{ res: 'stone', amount: 20 }, { res: 'stamina', amount: 20 }],
+      costs: [{ res: 'stone', amount: 5.64 }, { res: 'stamina', amount: 20 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -2 }] },
     },
     {
@@ -127,13 +127,13 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
     {
       id: 'build_well', name: 'Build well',
-      costs: [{ res: 'stone', amount: 30 }, { res: 'stamina', amount: 40 }],
+      costs: [{ res: 'stone', amount: 16.4 }, { res: 'stamina', amount: 40 }],
       requires: ['built_road', 'dig_groundwater'],
       change: { mode: 'to', rename: 'Well', needs: [{ res: 'stamina', amount: 1 }], makes: [{ res: 'water', amount: 2 }] },
     },
     {
       id: 'use_bucket', name: 'Bucket on a rope',
-      costs: [{ res: 'wood', amount: 10 }, { res: 'fabric', amount: 3 }],
+      costs: [{ res: 'wood', amount: 21 }, { res: 'fabric', amount: 6.29 }],
       requires: ['build_well'],
       change: { mode: 'by', makes: [{ res: 'water', amount: 1 }] },
     },
@@ -146,25 +146,25 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
     {
       id: 'plant_more_trees', name: 'Plant more trees',
-      costs: [{ res: 'seed', amount: 15 }, { res: 'stamina', amount: 40 }],
+      costs: [{ res: 'seed', amount: 45 }, { res: 'stamina', amount: 40 }],
       change: { mode: 'by', growthMax: 1 },
     },
   ],
   wood_cutting: [
-    gloves('work_gloves', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.2, 0.6),
+    gloves('work_gloves', 'Work gloves', [{ res: 'fabric', amount: 14.1 }], 0.2, 0.6),
     {
       id: 'advanced_handle', name: 'Long handle', text: 'Less effort, and the axe slips less.',
-      costs: [{ res: 'wood', amount: 10 }],
+      costs: [{ res: 'wood', amount: 73.3 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -4 }], makes: [{ res: 'injury', amount: -1, worn: -0.3 }] },
     },
     {
       id: 'iron_axe_head', name: 'Iron axe head', tool: true,
-      costs: [{ res: 'iron', amount: 3 }],
+      costs: [{ res: 'iron', amount: 7.6 }],
       change: { mode: 'by', makes: [{ res: 'wood', amount: 2 }] },
     },
     {
       id: 'advanced_axe', name: 'Advanced axe', tool: true,
-      costs: [{ res: 'tool', amount: 1 }],
+      costs: [{ res: 'tool', amount: 1.44 }],
       requires: ['advanced_handle', 'iron_axe_head'],
       change: { mode: 'to', needs: [{ res: 'stamina', amount: 3 }, { res: 'plant', amount: 10 }], makes: [{ res: 'wood', amount: 8 }] },
     },
@@ -172,14 +172,14 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   soak_pulp: [
     {
       id: 'bigger_vat', name: 'Bigger vat',
-      costs: [{ res: 'wood', amount: 15 }],
+      costs: [{ res: 'wood', amount: 55.3 }],
       change: { mode: 'by', needs: [{ res: 'plant', amount: 2 }, { res: 'water', amount: 1 }], makes: [{ res: 'pulp', amount: 2 }] },
     },
   ],
   paper_maker: [
     {
       id: 'paper_mould', name: 'Paper mould', text: 'A frame with a mesh: two sheets at a time.',
-      costs: [{ res: 'wood', amount: 5 }, { res: 'fabric', amount: 3 }],
+      costs: [{ res: 'wood', amount: 4 }, { res: 'fabric', amount: 2.4 }],
       change: { mode: 'by', needs: [{ res: 'pulp', amount: 1 }], makes: [{ res: 'paper', amount: 1 }] },
     },
   ],
@@ -188,51 +188,51 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   fireplace: [
     {
       id: 'stone_hearth', name: 'Stone hearth', text: 'Warm stones keep the heat: the fire cools down slower.',
-      costs: [{ res: 'stone', amount: 20 }, { res: 'clay', amount: 5 }],
+      costs: [{ res: 'stone', amount: 26.1 }, { res: 'clay', amount: 6.53 }],
       fade: [{ res: 'fire', factor: 0.85 }],
     },
     {
       id: 'chimney', name: 'Chimney', text: 'Hotter fire from the same wood.',
-      costs: [{ res: 'brick', amount: 20 }, { res: 'clay', amount: 10 }],
+      costs: [{ res: 'brick', amount: 39.5 }, { res: 'clay', amount: 19.8 }],
       change: { mode: 'by', makes: [{ res: 'fire', amount: 1 }] },
     },
   ],
   furnace: [
     {
       id: 'insulation', name: 'Insulated walls', text: 'The furnace cools down slower: hotter from the same wood.',
-      costs: [{ res: 'brick', amount: 25 }, { res: 'clay', amount: 25 }],
+      costs: [{ res: 'brick', amount: 14.5 }, { res: 'clay', amount: 14.5 }],
       fade: [{ res: 'furnace', factor: 0.92 }],
     },
     {
       id: 'bellows', name: 'Bellows', text: 'Hotter fire from the same wood.',
-      costs: [{ res: 'fabric', amount: 8 }, { res: 'wood', amount: 8 }],
+      costs: [{ res: 'fabric', amount: 38.7 }, { res: 'wood', amount: 38.7 }],
       change: { mode: 'by', makes: [{ res: 'furnace', amount: 2.5 }] },
     },
   ],
   dig_clay: [
-    gloves('work_gloves_clay', 'Work gloves', [{ res: 'fabric', amount: 5 }], 0.15, 0.25),
+    gloves('work_gloves_clay', 'Work gloves', [{ res: 'fabric', amount: 13.7 }], 0.15, 0.25),
     {
       id: 'wooden_spade', name: 'Wooden spade',
-      costs: [{ res: 'wood', amount: 8 }],
+      costs: [{ res: 'wood', amount: 18 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -2 }] },
     },
     {
       id: 'use_digger', name: 'Use digger', tool: true,
-      costs: [{ res: 'tool', amount: 1 }],
+      costs: [{ res: 'tool', amount: 7.52 }],
       requires: ['wooden_spade'],
       change: { mode: 'to', needs: [{ res: 'stamina', amount: 1 }], makes: [{ res: 'clay', amount: 3 }] },
     },
   ],
   quarry: [
-    gloves('work_gloves_quarry', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.2, 0.55),
+    gloves('work_gloves_quarry', 'Work gloves', [{ res: 'fabric', amount: 11.8 }], 0.2, 0.55),
     {
       id: 'wedges', name: 'Wooden wedges', text: 'Split the rock along its cracks.',
-      costs: [{ res: 'wood', amount: 10 }],
+      costs: [{ res: 'wood', amount: 62.8 }],
       change: { mode: 'by', makes: [{ res: 'stone', amount: 0.5 }] },
     },
     {
       id: 'iron_chisel', name: 'Iron chisel', tool: true,
-      costs: [{ res: 'tool', amount: 1 }],
+      costs: [{ res: 'tool', amount: 8.33 }],
       requires: ['wedges'],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -2 }], makes: [{ res: 'stone', amount: 1.5 }] },
     },
@@ -240,21 +240,21 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   soot_ink: [
     {
       id: 'ink_stone', name: 'Ink stone', text: 'Ground finer: more ink from the same soot.',
-      costs: [{ res: 'stone', amount: 10 }],
+      costs: [{ res: 'stone', amount: 13 }],
       change: { mode: 'by', makes: [{ res: 'ink', amount: 0.5 }] },
     },
   ],
   brick_kiln: [
     {
       id: 'bigger_kiln', name: 'Bigger kiln',
-      costs: [{ res: 'brick', amount: 20 }],
+      costs: [{ res: 'brick', amount: 43.1 }],
       change: { mode: 'by', needs: [{ res: 'clay', amount: 2 }], makes: [{ res: 'brick', amount: 1 }] },
     },
   ],
   soap_maker: [
     {
       id: 'soap_moulds', name: 'Soap moulds',
-      costs: [{ res: 'clay', amount: 10 }],
+      costs: [{ res: 'clay', amount: 28.6 }],
       change: { mode: 'by', makes: [{ res: 'soap', amount: 1 }] },
     },
   ],
@@ -263,7 +263,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   field: [
     {
       id: 'bigger_field', name: 'Bigger field', text: 'Clear more land and sow it.',
-      costs: [{ res: 'stamina', amount: 50 }, { res: 'seed', amount: 15 }],
+      costs: [{ res: 'stamina', amount: 50 }, { res: 'seed', amount: 54.7 }],
       change: {
         mode: 'by',
         needs: [{ res: 'water', amount: 0.5 }, { res: 'soil', amount: 0.6 }],
@@ -272,7 +272,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
     {
       id: 'huge_field', name: 'Even bigger field', text: 'A plough, and stone walls around it.',
-      costs: [{ res: 'tool', amount: 2 }, { res: 'wood', amount: 30 }, { res: 'stone', amount: 15 }],
+      costs: [{ res: 'tool', amount: 3.52 }, { res: 'wood', amount: 52.8 }, { res: 'stone', amount: 26.4 }],
       requires: ['bigger_field'],
       change: {
         mode: 'by',
@@ -285,12 +285,12 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   fertilize: [
     {
       id: 'pitchfork', name: 'Pitchfork', text: 'Spreads twice as much with the same work: 1 compost → 2 Soil per cycle.',
-      costs: [{ res: 'wood', amount: 1 }, { res: 'plant', amount: 15 }],
+      costs: [{ res: 'wood', amount: 6 }, { res: 'plant', amount: 90 }],
       change: { mode: 'by', needs: [{ res: 'compost', amount: 0.5 }], makes: [{ res: 'soil', amount: 1 }] },
     },
     {
       id: 'wheelbarrow', name: 'Wheelbarrow', text: 'Spreads twice as much with the same work: 2 compost → 4 Soil per cycle.',
-      costs: [{ res: 'wood', amount: 15 }, { res: 'brick', amount: 10 }],
+      costs: [{ res: 'wood', amount: 22 }, { res: 'brick', amount: 14.7 }],
       requires: ['pitchfork'],
       change: { mode: 'by', needs: [{ res: 'compost', amount: 1 }], makes: [{ res: 'soil', amount: 2 }] },
     },
@@ -299,7 +299,7 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   compost_heap: [
     {
       id: 'compost_bays', name: 'Compost bays', text: 'Three stone bays, turned in turn: three times the manure becomes compost.',
-      costs: [{ res: 'stone', amount: 15 }, { res: 'plant', amount: 10 }],
+      costs: [{ res: 'stone', amount: 14.5 }, { res: 'plant', amount: 9.66 }],
       change: { mode: 'by', needs: [{ res: 'manure', amount: 2 }], makes: [{ res: 'compost', amount: 1.2 }] },
     },
   ],
@@ -307,43 +307,43 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   fruit_rots: [
     {
       id: 'compost_bin', name: 'Compost bin', text: 'Rotting fruit goes into a wicker bin: twice as much of it becomes compost.',
-      costs: [{ res: 'plant', amount: 15 }, { res: 'clay', amount: 10 }],
+      costs: [{ res: 'plant', amount: 90 }, { res: 'clay', amount: 60 }],
       change: { mode: 'by', makes: [{ res: 'compost', amount: 0.15 }] },
     },
   ],
   mill: [
     {
       id: 'millstone', name: 'Millstone',
-      costs: [{ res: 'stone', amount: 25 }],
+      costs: [{ res: 'stone', amount: 37.9 }],
       change: { mode: 'by', makes: [{ res: 'flour', amount: 0.5 }] },
     },
   ],
   feed_starter: [
     {
       id: 'starter_crock', name: 'Starter crock', text: 'The Starter dies twice as slowly.',
-      costs: [{ res: 'clay', amount: 12 }],
+      costs: [{ res: 'clay', amount: 56.6 }],
       fade: [{ res: 'starter', factor: 0.5 }],
     },
   ],
   baking: [
-    gloves('oven_mitts', 'Oven mitts', [{ res: 'fabric', amount: 4 }], 0.1, 0.08),
+    gloves('oven_mitts', 'Oven mitts', [{ res: 'fabric', amount: 1 }], 0.1, 0.08),
     {
       id: 'bread_oven', name: 'Bread oven',
-      costs: [{ res: 'clay', amount: 15 }, { res: 'brick', amount: 10 }],
+      costs: [{ res: 'clay', amount: 14 }, { res: 'brick', amount: 9.32 }],
       change: { mode: 'by', needs: [{ res: 'flour', amount: 0.5 }], makes: [{ res: 'bread', amount: 1 }] },
     },
   ],
   loom: [
     {
       id: 'flying_shuttle', name: 'Flying shuttle',
-      costs: [{ res: 'wood', amount: 12 }],
+      costs: [{ res: 'wood', amount: 14.7 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -1.5 }] },
     },
   ],
   sew_clothes: [
     {
       id: 'iron_needle', name: 'Iron needle',
-      costs: [{ res: 'iron', amount: 1 }],
+      costs: [{ res: 'iron', amount: 6.67 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -1 }] },
     },
   ],
@@ -352,28 +352,28 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   shearing: [
     {
       id: 'shears', name: 'Iron shears',
-      costs: [{ res: 'iron', amount: 2 }],
+      costs: [{ res: 'iron', amount: 20 }],
       change: { mode: 'by', makes: [{ res: 'wool', amount: 1 }, { res: 'injury', amount: -0.3, worn: -0.05 }] },
     },
   ],
   spinning: [
     {
       id: 'spinning_wheel', name: 'Spinning wheel',
-      costs: [{ res: 'wood', amount: 20 }],
+      costs: [{ res: 'wood', amount: 9.97 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -0.8 }] },
     },
   ],
   milking: [
     {
       id: 'milk_pail', name: 'Milk pail',
-      costs: [{ res: 'wood', amount: 8 }],
+      costs: [{ res: 'wood', amount: 29.1 }],
       change: { mode: 'by', makes: [{ res: 'milk', amount: 0.5 }] },
     },
   ],
   make_cheese: [
     {
       id: 'cheese_press', name: 'Cheese press',
-      costs: [{ res: 'wood', amount: 10 }, { res: 'stone', amount: 5 }],
+      costs: [{ res: 'wood', amount: 16.8 }, { res: 'stone', amount: 8.42 }],
       change: { mode: 'by', makes: [{ res: 'cheese', amount: 0.5 }] },
     },
   ],
@@ -382,14 +382,14 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   fishing: [
     {
       id: 'fishing_net', name: 'Fishing net', text: 'No more hooks in your fingers.',
-      costs: [{ res: 'fabric', amount: 10 }],
+      costs: [{ res: 'fabric', amount: 20.8 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -1 }], makes: [{ res: 'injury', amount: -0.2, worn: -0.07 }] },
     },
   ],
 
   // ------------------------------------------------ Forge
   iron_mine: [
-    gloves('work_gloves_mine', 'Work gloves', [{ res: 'fabric', amount: 6 }], 0.2, 0.4),
+    gloves('work_gloves_mine', 'Work gloves', [{ res: 'fabric', amount: 16 }], 0.2, 0.4),
     {
       id: 'use_pickaxe', name: 'Use pickaxe', tool: true,
       costs: [{ res: 'tool', amount: 1 }],
@@ -397,19 +397,19 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
     },
     {
       id: 'build_minecart', name: 'Build minecart',
-      costs: [{ res: 'wood', amount: 20 }, { res: 'iron', amount: 3 }],
+      costs: [{ res: 'wood', amount: 90 }, { res: 'iron', amount: 13.5 }],
       change: { mode: 'by', makes: [{ res: 'iron_ore', amount: 0.2 }] },
     },
     {
       id: 'well_fed', name: 'Well fed',
-      costs: [{ res: 'bread', amount: 20 }],
+      costs: [{ res: 'bread', amount: 9.97 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: 1 }], makes: [{ res: 'iron_ore', amount: 0.1 }] },
     },
   ],
   pump: [
     {
       id: 'water_wheel', name: 'Water wheel', text: 'Pumps without you (at night too).',
-      costs: [{ res: 'wood', amount: 30 }, { res: 'iron', amount: 2 }],
+      costs: [{ res: 'wood', amount: 15 }, { res: 'iron', amount: 1 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -1 }] },
     },
     // The deeper the mine, the more water: every step pumps twice as much, for about 2.5 times the cost.
@@ -424,15 +424,15 @@ export const NODE_UPGRADES: Record<string, NodeUpgradeDef[]> = {
   iron_smelter: [
     {
       id: 'crucible', name: 'Clay crucible',
-      costs: [{ res: 'clay', amount: 25 }],
+      costs: [{ res: 'clay', amount: 90 }],
       change: { mode: 'by', needs: [{ res: 'iron_ore', amount: 2 }], makes: [{ res: 'iron', amount: 1 }] },
     },
   ],
   tool_maker: [
-    gloves('smiths_gloves', "Smith's gloves", [{ res: 'wool', amount: 6 }, { res: 'fabric', amount: 4 }], 0.15, 0.6),
+    gloves('smiths_gloves', "Smith's gloves", [{ res: 'wool', amount: 6.93 }, { res: 'fabric', amount: 4.62 }], 0.15, 0.6),
     {
       id: 'anvil', name: 'Anvil',
-      costs: [{ res: 'iron', amount: 5 }],
+      costs: [{ res: 'iron', amount: 6.25 }],
       change: { mode: 'by', needs: [{ res: 'stamina', amount: -2 }] },
     },
   ],

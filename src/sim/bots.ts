@@ -114,30 +114,57 @@ function fuelFor(game: Game, c: Converter, temp: number, push: boolean): number 
 type HeatNeed = { lo: number; hi: number; w: number };
 
 /**
+ * What a fire can do: the hottest it can be kept at (by its fuel, and so that
+ * its swing stays under its limit), and its swing: it gets its heat when a
+ * cycle ends and cools till the next one, so it goes from `low` to `high`
+ * times the temperature it's kept at.
+ */
+interface FireSpec {
+  reach: number;
+  low: number;
+  high: number;
+}
+
+function fireSpec(game: Game, c: Converter): FireSpec {
+  const fire = game.fireOf(c)!;
+  const fade = Math.max(1e-9, fire.resource.fadeRate);
+  const seconds = c.cycleSeconds(1);
+  const left = Math.exp(-fade * seconds);
+  const high = (seconds * fade) / (1 - left);
+  const perUnit = fire.amount / seconds;
+  return { reach: Math.min((c.def.throttle!.max * perUnit) / fade, fire.resource.max / high), low: left * high, high };
+}
+
+/**
  * Picks temperatures for the fires: the one that serves the most needed work
  * (staying above the cold, which makes you sick, counts too), sticking to the current one unless
  * another is clearly better (a fire takes minutes to heat up or cool down).
- * With two fires, the second one covers what the first one can't.
+ * A fire only serves a range if its whole swing stays in it (iron needs steady
+ * 200°: the Fireplace can't). With two fires, the second one covers what the
+ * first one can't.
  */
-function pickTemperatures(needs: HeatNeed[], current: (number | null)[]): number[] {
+function pickTemperatures(needs: HeatNeed[], current: (number | null)[], specs: FireSpec[]): number[] {
   const all: HeatNeed[] = [...needs, { lo: 25, hi: 300, w: 0.5 }];
-  // A fire wobbles a little around its temperature: right at the edge of a range
-  // (60° for baking at 60–140°) the work keeps breaking off, so that doesn't count.
-  const MARGIN = 3;
-  const score = (t: number, list: HeatNeed[]) => list.reduce((s, r) => s + (t >= r.lo + MARGIN && t <= r.hi - MARGIN ? r.w : 0), 0);
-  const candidates = all.flatMap((r) => [r.lo + 4, Math.min(r.hi - 4, r.lo + 10)]).filter((t) => t > 0 && t <= 296);
-  const best = (list: HeatNeed[], keep: number | null) => {
-    let b = candidates[0];
-    for (const t of candidates) if (score(t, list) > score(b, list) || (score(t, list) === score(b, list) && t < b)) b = t;
-    if (keep !== null && score(keep, list) * 1.2 >= score(b, list) && score(keep, list) > 0) return keep;
+  const serves = (t: number, r: HeatNeed, s: FireSpec) => t * s.low >= r.lo && t * s.high <= r.hi;
+  const score = (t: number, list: HeatNeed[], s: FireSpec) => list.reduce((sum, r) => sum + (serves(t, r, s) ? r.w : 0), 0);
+  const best = (list: HeatNeed[], keep: number | null, s: FireSpec) => {
+    const candidates = all
+      .flatMap((r) => {
+        const lowest = Math.ceil(r.lo / s.low) + 1;
+        return [lowest, Math.min(Math.floor(r.hi / s.high) - 1, lowest + 6)];
+      })
+      .filter((t) => t > 0 && t <= s.reach);
+    let b = candidates[0] ?? Math.floor(s.reach);
+    for (const t of candidates) if (score(t, list, s) > score(b, list, s) || (score(t, list, s) === score(b, list, s) && t < b)) b = t;
+    if (keep !== null && keep <= s.reach && score(keep, list, s) * 1.2 >= score(b, list, s) && score(keep, list, s) > 0) return keep;
     return b;
   };
   const temps: number[] = [];
   let left = all;
   for (let i = 0; i < current.length; i++) {
-    const t = best(left, current[i]);
+    const t = best(left, current[i], specs[i]);
     temps.push(t);
-    const rest = left.filter((r) => !(t >= r.lo + MARGIN && t <= r.hi - MARGIN));
+    const rest = left.filter((r) => !serves(t, r, specs[i]));
     if (rest.every((r) => r.w < 0.05)) break;
     left = rest;
   }
@@ -226,18 +253,81 @@ function hurtsTooMuch(game: Game, c: Converter, stage: Stage): boolean {
   return c.protection() < 0.999 && injury >= 10;
 }
 
+// ------------------------------------------------ loops and starters
+
+/**
+ * The stock a self-sustaining node needs to keep going (Forest: 50 Plant,
+ * Fireplace: 10° of embers, Flock: 2 sheep): its own minimum of what it makes.
+ */
+function aliveAt(game: Game, r: Resource): number {
+  const keepers = game.converters.filter((c) => !c.def.starter && c.makes.some((m) => m.resource === r && m.amount > 0));
+  return Math.max(0, ...keepers.flatMap((c) => c.needs.filter((n) => n.resource === r && n.atLeast > 0).map((n) => n.atLeast)));
+}
+
+/** Is what this starter gets going alive already (so it isn't needed)? */
+function alreadyAlive(game: Game, starter: Converter): boolean {
+  const made = starter.makes.filter((m) => m.amount > 0 && !m.byproduct).map((m) => m.resource);
+  return made.length > 0 && made.every((r) => {
+    const at = aliveAt(game, r);
+    return at > 0 && r.amount >= at;
+  });
+}
+
+/**
+ * Regrowth never stops: a growing loop (the Forest) is always on, and when its
+ * stock is so full that its next cycle wouldn't fit (a breeding one: above
+ * half, where it breeds fastest), a node that uses it takes the surplus (one
+ * whose output still has room; a needed one first). Taking it below its best
+ * level is prevented elsewhere (`protect`).
+ */
+function harvestSurplus(candidates: Converter[], useful: Set<Converter>, on: Set<Converter>) {
+  for (const loop of candidates) {
+    const g = loop.growth;
+    if (!g) continue;
+    const r = g.resource;
+    if (g.shape !== 'logistic' && !isLoopFor(loop, r)) continue;
+    const line = loop.makes.find((m) => m.resource === r);
+    if (!line) continue;
+    on.add(loop);
+    const next = loop.output(line);
+    // (What's on its way counts too; a little room to spare: the loop must never wait.)
+    const full = g.shape === 'logistic' ? r.amount >= r.max / 2 + next : r.amount + r.pending + next > r.max - 0.5;
+    if (!full) continue;
+    const users = candidates.filter(
+      (c) =>
+        c !== loop &&
+        !c.def.starter &&
+        c.needs.some((n) => n.resource === r && n.amount > 0 && !n.optional && n.kind === 'consume') &&
+        c.makes.some((m) => !m.byproduct && m.amount > 0 && m.resource.amount < m.resource.max - 1e-9),
+    );
+    if (users.some((c) => on.has(c))) continue;
+    const pick = users.find((c) => useful.has(c)) ?? users[0];
+    if (pick) on.add(pick);
+  }
+}
+
+/** The next upgrade of an order that isn't bought yet (null: all bought). */
+export function nextInOrder(game: Game, order: string[]): Upgrade | null {
+  for (const id of order) {
+    if (!game.hasUpgrade(id)) continue; // a state (the stable fire): the bot keeps its fires anyway
+    const u = game.upgrade(id);
+    if (!u.bought) return u;
+  }
+  return null;
+}
+
 // ------------------------------------------------ the planner
 
 interface Style {
   /** Protects loops, fine-tunes fires, the field, fish and the starter. */
   micro: boolean;
+  /**
+   * Buys exactly these upgrades, in this order, and nothing else (no research,
+   * no segments): always works for the next one.
+   */
+  order?: string[];
   /** Sharpens tools below this condition (%). */
   sharpenBelow: number;
-  /**
-   * Leaving for a while (visitors): wants the upgrades' resources full, not just
-   * enough, so their makers keep working until the next visit.
-   */
-  leaving?: boolean;
 }
 
 /**
@@ -287,7 +377,9 @@ function plan(game: Game, style: Style) {
   const open = game.upgrades.filter(
     (u) => !u.bought && u.requirementsMet() && !(u.def.unlocks && !SKILLS.includes(u.def.unlocks)),
   );
-  const stage = stageOf(game);
+  const { order } = style;
+  const next = order ? nextInOrder(game, order) : null;
+  const stage = order ? 'ordered' : stageOf(game);
   const finals = stage === 'final' ? open.filter((u) => u.def.final) : [];
   // Research: first what the bot uses (the Forester rule lets it leave the wood
   // cutter on, the thermostat and maintenance look after fires and tools), then
@@ -308,15 +400,22 @@ function plan(game: Game, style: Style) {
     : [];
   // A full flock (micro): room for more sheep (more manure, compost, wool and milk).
   const pasture = micro && res('sheep').amount >= res('sheep').max - 1 ? open.filter((u) => u.id === 'fenced_pasture') : [];
-  let staged = [...finals, ...stageUpgrades(game, stage, open), ...fertilizing, ...pasture, ...(research ? [research] : [])];
-  buyFocused(game, staged);
+  let staged: Upgrade[];
+  if (order) {
+    // Only the next one of the order.
+    staged = next ? [next] : [];
+    if (next?.isBuyable()) game.buy(next.id);
+  } else {
+    staged = [...finals, ...stageUpgrades(game, stage, open), ...fertilizing, ...pasture, ...(research ? [research] : [])];
+    buyFocused(game, staged);
+  }
   staged = staged.filter((u) => !u.bought);
   const targets = staged;
   // Work that needs fires too far apart for one fire: build a second one.
   const ranges = candidates.map(heatLine).filter((h): h is Recipe => !!h);
   const conflict = ranges.some((a) => ranges.some((b) => a.atMost < b.atLeast));
   const second = open.find((u) => u.id === 'build_furnace');
-  if (conflict && second && !targets.includes(second)) targets.push(second);
+  if (!order && conflict && second && !targets.includes(second)) targets.push(second);
 
   // How much of each resource we would like to have.
   const want = new Map<Resource, number>();
@@ -324,7 +423,15 @@ function plan(game: Game, style: Style) {
     const v = Math.min(r.max, amount);
     if (v > (want.get(r) ?? 0)) want.set(r, v);
   };
-  for (const u of targets) for (const c of u.costs) raise(c.resource, style.leaving ? c.resource.max : c.amount);
+  for (const u of targets) for (const c of u.costs) raise(c.resource, c.amount);
+  // In order: the Insight the rest of the order needs is gathered all along (it comes from dreams, slowly).
+  if (order && game.hasResource('insight')) {
+    const insight = order.reduce((sum, id) => {
+      const u = game.hasUpgrade(id) ? game.upgrade(id) : null;
+      return sum + (u && !u.bought ? (u.costs.find((c) => c.resource.id === 'insight')?.amount ?? 0) : 0);
+    }, 0);
+    if (insight > 0) raise(res('insight'), insight);
+  }
   /** What the upgrades need (food eaten from this would be missed). */
   const goal = new Map(want);
   // Staying productive: some of every food, clothes, soap, medicine and
@@ -334,6 +441,10 @@ function plan(game: Game, style: Style) {
     ['bread', 6], ['fruit', 8], ['soap', 2], ['catch', 2], ['cheese', 2],
   ] as const) {
     raise(res(id), amount);
+  }
+  // The fires' fuel (they keep the house warm, and work needs them): its makers are needed too.
+  for (const fp of fireplaces(game)) {
+    for (const n of fp.needs) if (n.amount > 0 && !n.heat && !n.resource.def.heat) raise(n.resource, 30);
   }
   // The goal of the segment.
   if (stage === 'clothes') raise(res('clothes'), res('clothes').max);
@@ -386,8 +497,7 @@ function plan(game: Game, style: Style) {
         if (n.kind !== 'consume' && n.kind !== 'catalyst') continue;
         if (n.resource.id === 'stamina') continue; // comes from sleeping
         const per = c.inAmount(n) || n.amount;
-        // Leaving: the whole chain full, so it keeps going until the next visit.
-        raise(n.resource, style.leaving ? n.resource.max : Math.max(n.atLeast + per * 10, per * 20));
+        raise(n.resource, Math.max(n.atLeast + per * 10, per * 20));
       }
     }
   }
@@ -414,7 +524,7 @@ function plan(game: Game, style: Style) {
   const fps = fireplaces(game);
   if (fps.length) {
     const kept = fireTargets.get(game) ?? [];
-    const temps = pickTemperatures(heatNeeds, fps.map((_, i) => kept[i] ?? null));
+    const temps = pickTemperatures(heatNeeds, fps.map((_, i) => kept[i] ?? null), fps.map((fp) => fireSpec(game, fp)));
     fireTargets.set(game, temps);
     fps.forEach((fp, i) => {
       const t = temps[i];
@@ -476,8 +586,8 @@ function plan(game: Game, style: Style) {
   }
 
   // ---- the field: crops by what's needed, a fallow share for the Soil (micro
-  // follows the Soil, visitors leave the third that keeps it up), compost
-  // spread when there's room
+  // follows the Soil, otherwise a third that keeps it up), compost spread when
+  // there's room
   const field = node('field');
   if (field) {
     const wants = (id: string) => (want.get(res(id)) ?? 0) > res(id).amount;
@@ -495,8 +605,8 @@ function plan(game: Game, style: Style) {
       ['orchard', wants('fruit') ? 0.6 : 0.05],
     ]);
     const hayNeeded = !!node('tame_sheep') || !!node('flock');
-    // Try some clover once, to see what it's good for.
-    const clover = (hayNeeded && res('hay').amount < 40) || !seen.has('hay') ? 0.25 : 0;
+    // Clover for the sheep, for an upgrade that needs hay, and once, to see what it's good for.
+    const clover = wants('hay') ? 0.4 : (hayNeeded && res('hay').amount < 40) || !seen.has('hay') ? 0.25 : 0;
     let fallow = 1 / 3;
     if (micro) {
       // Fallow holds the Soil at 80–90 (×2.6–2.8, measured best with compost
@@ -513,12 +623,13 @@ function plan(game: Game, style: Style) {
       p.id === 'clover' ? clover : p.id === 'fallow' ? (total > 0 ? fallow : 1 - clover) : total > 0 ? (rest * (weights.get(p.id) ?? 0)) / total : 0,
     );
     game.setShares(field.id, shares);
-    if (useful.has(node('mill')!) || (node('loom') && useful.has(node('loom')!)) || hayNeeded || wants('fruit')) on.add(field);
+    const crops = ['wheat', 'cotton', 'hay', 'fruit'].some(wants);
+    if (useful.has(node('mill')!) || (node('loom') && useful.has(node('loom')!)) || hayNeeded || crops) on.add(field);
     // The field makes the fruit now: no picking by hand unless it's not enough.
     const gather = node('gather_fruit');
     if (gather && field.shares[part('orchard')] > 0.1 && res('fruit').amount > 3) on.delete(gather);
     // Compost on the field while it's growing something (micro: below 97 Soil;
-    // visitors leave it on, it waits when the Soil is full).
+    // otherwise always, it waits when the Soil is full).
     const fertilize = node('fertilize');
     if (fertilize && on.has(field) && (!micro || res('soil').amount < 97)) on.add(fertilize);
   }
@@ -544,7 +655,7 @@ function plan(game: Game, style: Style) {
   // (Baking only shows up once there's Starter: get some to find it.)
   const baker = !baking || useful.has(baking);
   if (feed) {
-    if (baker && (!micro || style.leaving || starter.amount < 12)) on.add(feed);
+    if (baker && (!micro || starter.amount < 12)) on.add(feed);
     else on.delete(feed);
   }
   if (wild) {
@@ -590,13 +701,17 @@ function plan(game: Game, style: Style) {
     if (c.wears && c.condition < style.sharpenBelow) game.sharpen(c.id);
   }
 
+  // ---- starters only get something going: once it's alive, they're off
+  for (const c of candidates) if (c.def.starter && alreadyAlive(game, c)) on.delete(c);
+
+  // ---- micro: regrowth never stops (the surplus of a full loop is taken)
+  if (micro) harvestSurplus(candidates, useful, on);
+
   // Micro: don't let a node eat into a loop's minimum stock.
   const safe = (c: Converter) =>
     c.needs.every((n) => {
       const min = protect.get(n.resource);
       if (min === undefined || n.amount <= 0 || isLoopFor(c, n.resource)) return true;
-      // Leaving: a rule (Forester) keeps the loop alive by itself, so it can stay on.
-      if (style.leaving && c.guards.some((g) => g.guard?.enabled && g.resource === n.resource && g.minStock > 0)) return true;
       return n.resource.amount - c.inAmount(n) >= min + 1;
     });
 
@@ -607,9 +722,11 @@ function plan(game: Game, style: Style) {
  * Insight comes from dreams: when the journal has nothing to write and Insight
  * is needed, go to sleep (twiddle away the Stamina, don't eat).
  */
-function sleepForDreams(game: Game) {
+function sleepForDreams(game: Game, wanted: (u: Upgrade) => boolean = () => true) {
   if (!has(game, 'journal') || !has(game, TWIDDLE) || game.asleep()) return;
-  const insightWanted = game.upgrades.some((u) => !u.bought && u.requirementsMet() && u.costs.some((c) => c.resource.id === 'insight' && c.amount > c.resource.amount));
+  const insightWanted = game.upgrades.some(
+    (u) => !u.bought && u.requirementsMet() && wanted(u) && u.costs.some((c) => c.resource.id === 'insight' && c.amount > c.resource.amount),
+  );
   if (!insightWanted || game.resource('fragment').amount >= 1 || game.resource('paper').amount < 0.5) return;
   setRunning(game.converter(TWIDDLE), true);
   for (const id of ['eat_bread', 'eat_fish']) if (has(game, id)) setRunning(game.converter(id), false);
@@ -626,36 +743,26 @@ export const micro: Bot = {
   },
 };
 
-/** How long an occasional player stays when they check in: 10 seconds of game time. */
-const VISIT_SECONDS = 10;
-
 /**
- * Occasional player: checks in every few minutes (game time) and then plays
- * like the micro bot for 10 seconds (protects loops, sets fires, eats, buys...).
- * When leaving, it leaves on whatever fills up what the next upgrades need (not
- * just "enough for now"), and switches Twiddling thumbs on so it can't get
- * stuck awake.
- * Nothing changes between visits.
+ * Plays like the micro bot, but buys exactly the given upgrades in the given
+ * order and nothing else (no research): always saving up for the next one (its
+ * `goal`, so the simulator logs what it waited for). The Insight the order
+ * needs is gathered along the way.
  */
-export function visitor(minutes: number): Bot {
-  const every = Math.max(1, Math.round(minutes * 60 * TICKS_PER_SECOND));
-  const stay = VISIT_SECONDS * TICKS_PER_SECOND;
+export function ordered(order: string[]): Bot {
+  const inOrder = new Set(order);
   return {
-    name: `visit-${minutes}m`,
-    stage: currentStage,
-    description: `Checks in every ${minutes} minutes and plays like the micro bot for ${VISIT_SECONDS} s, Twiddling thumbs on when leaving.`,
+    name: 'ordered',
+    description: 'Plays like micro, but buys exactly the given upgrades in the given order (no research).',
+    goal: (game) => nextInOrder(game, order)?.id ?? null,
     act(game) {
-      const t = game.ticks % every;
-      if (t >= stay) return;
-      const leaving = t === stay - 1;
-      plan(game, { micro: true, sharpenBelow: 70, leaving });
+      plan(game, { micro: true, sharpenBelow: 40, order });
       twiddleIfIdle(game);
-      sleepForDreams(game);
-      if (leaving && has(game, TWIDDLE)) setRunning(game.converter(TWIDDLE), true);
+      sleepForDreams(game, (u) => inOrder.has(u.id));
     },
   };
 }
 
 export const BOTS: Record<string, Bot> = Object.fromEntries(
-  [micro, visitor(5), visitor(10), visitor(30), idle].map((b) => [b.name, b]),
+  [micro, idle].map((b) => [b.name, b]),
 );

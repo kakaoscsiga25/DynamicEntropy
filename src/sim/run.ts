@@ -1,21 +1,27 @@
 // Command line entry point:  npm run sim [-- options]
 //
 // By default the micro bot plays the real game, goal after goal (see
-// segments.ts). At every goal its game is saved, and every other bot plays the
-// next segment from that same save. A table shows each segment's game time:
-// the micro bot's, and how much slower the others are (×).
-//   --bot NAME     only this bot besides micro (default: all but idle)
+// segments.ts), and a table shows each segment's game time. At every goal its
+// game is saved: another bot (--bot idle) can play the next segment from that
+// same save, to compare (×: how much slower).
+//   --bot NAME     also this bot (idle), from the micro bot's saves
 //   --segment ID   only this segment (clothes, forge, final)
 //   --game         every bot plays the whole game in one go instead (with its timeline)
 //   --hours N      maximum game time of one run (default 500)
 //   --stuck N      give up after N hours without any purchase / discovery (default 24)
 //   --full         also print every run's timeline, node and resource statistics
+//   --order WHAT   instead: the ordered bot plays the whole game, buying exactly
+//                  these upgrades in this order (forward / backward: the balance
+//                  tool's order; or a JSON file with a list of upgrade ids), and
+//                  logs every purchase (awake wait, what it waited for, switches)
 //   --patch FILE   play a patched copy of the content (see data.ts)
 //   --json         print the results as JSON (for scripts) instead of the table
 
+import { readFileSync } from 'node:fs';
 import { Game, TICKS_PER_SECOND } from '../game/engine.ts';
 import { restore, serialize, type SaveData } from '../game/save.ts';
-import { BOTS, knownResources, startAt } from './bots.ts';
+import { BOTS, knownResources, nextInOrder, ordered, startAt } from './bots.ts';
+import { buildForward, buildStack, upgradeNumbers } from './balance.ts';
 import { SEGMENTS } from './segments.ts';
 import { simulate, type Bot, type SimResult } from './simulate.ts';
 import { dataFromArgs } from './data.ts';
@@ -31,6 +37,7 @@ const full = args.includes('--full');
 const json = args.includes('--json');
 const data = dataFromArgs(args);
 const wholeGame = args.includes('--game');
+const orderArg = arg('order');
 const REFERENCE = 'micro';
 const botNames = arg('bot') ? [arg('bot')!] : Object.keys(BOTS).filter((n) => n !== 'idle' && (wholeGame || n !== REFERENCE));
 const segmentIds = arg('segment') ? [arg('segment')!] : SEGMENTS.map((s) => s.id);
@@ -112,12 +119,61 @@ const note = (text: string) => (json ? console.error(text) : console.log(text));
 const runJson = (r: SimResult) => ({
   finishTick: r.finishTick,
   ticks: r.ticks,
+  asleepTicks: r.asleepTicks,
   stuck: r.stuck,
   sleeps: r.sleeps,
   purchases: r.purchases,
 });
 
-if (wholeGame) {
+/** The upgrades to buy, in order: the balance tool's run, or a JSON list of ids. */
+function loadOrder(what: string): string[] {
+  if (what === 'forward') return buildForward({ data }).order.map((e) => e.id);
+  if (what === 'backward') return buildStack({ data }).order.map((e) => e.id);
+  const list = JSON.parse(readFileSync(what, 'utf8'));
+  if (!Array.isArray(list) || !list.every((x) => typeof x === 'string')) throw new Error(`--order ${what}: not a list of upgrade ids`);
+  return list;
+}
+
+/** The ordered bot's log: every purchase with its awake wait. */
+function orderReport(r: SimResult, what: string, order: string[]) {
+  const ids = upgradeNumbers(data);
+  const out: string[] = [];
+  const awake = r.ticks - r.asleepTicks;
+  out.push(`Ordered run (${what}): ${r.purchases.length} upgrades bought. Times are awake time: sleep is left out.`);
+  out.push('Wait = awake time since the previous purchase (asleep meanwhile); waited for = the cost that was ready last;');
+  out.push('switches = nodes turned on or off meanwhile, tweaks = other settings (fuel, field shares, rules).');
+  out.push('');
+  out.push(`  #   ID  ${'Upgrade'.padEnd(36)}     Clock      Wait   (asleep)  ${'Waited for'.padEnd(12)} Switches  Tweaks`);
+  let clock = 0;
+  r.purchases.forEach((p, i) => {
+    const wait = p.since - p.asleep;
+    clock += wait;
+    const u = r.game.upgrade(p.id);
+    out.push(
+      `${String(i + 1).padStart(3)}  ${String(ids.get(p.id) ?? '?').padStart(3)}  ${u.name.slice(0, 36).padEnd(36)}  ${time(clock).padStart(8)}  ${time(wait).padStart(8)}  ${`(${time(p.asleep)})`.padStart(9)}  ${(p.waitedFor ?? '-').padEnd(12)} ${String(p.switches).padStart(8)}  ${String(p.tweaks).padStart(6)}`,
+    );
+  });
+  out.push('');
+  if (r.finishTick !== null) out.push(`FINISHED: ${time(awake)} awake (${time(r.ticks)} with ${r.sleeps} nights).`);
+  else {
+    const next = nextInOrder(r.game, order);
+    out.push(`${r.stuck ? 'STUCK' : 'NOT FINISHED'} at ${time(awake)} awake (${time(r.ticks)} with ${r.sleeps} nights).`);
+    if (next) out.push(`Saving for: ${next.name}: ${next.costs.map((c) => `${c.resource.id} ${Math.floor(c.resource.amount)}/${c.amount}`).join(', ')}`);
+  }
+  console.log(out.join('\n'));
+}
+
+if (orderArg) {
+  const order = loadOrder(orderArg);
+  const game = new Game(data);
+  startAt(game, 0);
+  const r = simulate(ordered(order), { maxHours: hours, stuckHours, game });
+  if (json) console.log(JSON.stringify({ mode: 'order', ticksPerSecond: TICKS_PER_SECOND, order, run: runJson(r) }, null, 2));
+  else {
+    orderReport(r, orderArg, order);
+    if (full) report(r, `Ordered bot (${orderArg})`);
+  }
+} else if (wholeGame) {
   const runs: Record<string, ReturnType<typeof runJson>> = {};
   for (const name of botNames) {
     const game = new Game(data);

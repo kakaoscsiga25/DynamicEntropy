@@ -10,6 +10,25 @@ export interface Bot {
   act(game: Game): void;
   /** The stage of the game the bot is in (shown in the timeline when it changes). */
   stage?(game: Game): string;
+  /** The upgrade it's saving up for now, if it has one (the log tells what it waited for). */
+  goal?(game: Game): string | null;
+}
+
+/** One upgrade bought, and what led up to it (since the previous purchase). */
+export interface Purchase {
+  id: string;
+  tick: number;
+  /** Ticks since the previous purchase (or the start), and how many of them asleep. */
+  since: number;
+  asleep: number;
+  /**
+   * The cost that was ready last: what it waited for (null: all of it was there
+   * at once, or the bot had no goal to watch).
+   */
+  waitedFor: string | null;
+  /** Nodes switched on or off, and settings changed (fuel, field shares, rules), since the previous purchase. */
+  switches: number;
+  tweaks: number;
 }
 
 export interface SimOptions {
@@ -44,12 +63,27 @@ export interface SimResult {
   finishTick: number | null;
   stuck: boolean;
   events: { tick: number; text: string }[];
-  /** Every upgrade bought, with the tick it was bought at. */
-  purchases: { id: string; tick: number }[];
+  /** Every upgrade bought, with the tick it was bought at and what led up to it. */
+  purchases: Purchase[];
+  /** Ticks asleep, in all. */
+  asleepTicks: number;
   nodes: Map<string, NodeStats>;
   resources: Map<string, ResourceStats>;
   sleeps: number;
   game: Game;
+}
+
+/** A node's settings as numbers: on/off, then fuel, thermostat, field shares, rules. */
+function settings(game: Game): Float64Array {
+  const out = new Float64Array(game.converters.length * 5);
+  game.converters.forEach((c, i) => {
+    out[i * 5] = c.stopped ? 1 : 0;
+    out[i * 5 + 1] = c.throttle ?? -1;
+    out[i * 5 + 2] = c.target ?? -1;
+    out[i * 5 + 3] = c.shares.reduce((h, s, j) => h + s * (j + 1) * 7919, 0);
+    out[i * 5 + 4] = c.guards.reduce((h, g, j) => h + (g.guard?.enabled ? 2 ** j : 0), 0);
+  });
+  return out;
 }
 
 export function simulate(bot: Bot, opts: SimOptions): SimResult {
@@ -62,7 +96,17 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
   const wakeUp = game.converters.find((c) => c.id === 'wake_up');
 
   const events: SimResult['events'] = [];
-  const purchases: SimResult['purchases'] = [];
+  const purchases: Purchase[] = [];
+  // Since the previous purchase: ticks asleep, switches and other setting changes.
+  let lastPurchase = 0;
+  let asleep = 0;
+  let asleepTicks = 0;
+  let switches = 0;
+  let tweaks = 0;
+  // The goal being saved for, since when, and when each of its costs got there.
+  let goal: string | null = null;
+  let goalSince = 0;
+  let readyAt = new Map<string, number>();
   const nodes = new Map<string, NodeStats>();
   const resources = new Map<string, ResourceStats>(
     game.resources.map((r) => [r.id, { name: r.name, ticksFull: 0, ticksEmpty: 0, sum: 0 }]),
@@ -79,7 +123,14 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
 
   for (; t < maxTicks; t++) {
     const bought = game.boughtOrder.length;
+    const before = settings(game);
     bot.act(game);
+    const after = settings(game);
+    for (let i = 0; i < after.length; i++) {
+      if (after[i] === before[i]) continue;
+      if (i % 5 === 0) switches++;
+      else tweaks++;
+    }
     const now = bot.stage?.(game);
     if (now !== stage) {
       stage = now;
@@ -87,13 +138,49 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
     }
     for (const id of game.boughtOrder.slice(bought)) {
       events.push({ tick: t, text: `bought ${game.upgrade(id).name}` });
-      purchases.push({ id, tick: t });
+      // What it waited for: the cost that got there last (if not all at once). Stamina
+      // goes up and down all the time: it counts only if nothing else was missing.
+      let waitedFor: string | null = null;
+      if (id === goal) {
+        for (const awake of [false, true]) {
+          let last = goalSince;
+          for (const [res, at] of readyAt) {
+            if (!!game.resource(res).def.awake !== awake || at <= last) continue;
+            last = at;
+            waitedFor = res;
+          }
+          if (waitedFor) break;
+        }
+      }
+      purchases.push({ id, tick: t, since: t - lastPurchase, asleep, waitedFor, switches, tweaks });
+      lastPurchase = t;
+      asleep = switches = tweaks = 0;
       lastProgress = t;
+    }
+    const next = bot.goal?.(game) ?? null;
+    if (next !== goal) {
+      goal = next;
+      goalSince = t;
+      readyAt = new Map();
     }
 
     for (const id of game.tick()) {
       events.push({ tick: t, text: `discovered ${game.converter(id).name}` });
       lastProgress = t;
+    }
+
+    if (game.asleep()) {
+      asleep++;
+      asleepTicks++;
+    }
+    // When each cost of the goal got there (and stayed: one that runs short again starts over).
+    if (goal && game.hasUpgrade(goal)) {
+      for (const c of game.upgrade(goal).costs) {
+        const id = c.resource.id;
+        if (c.resource.amount >= c.amount - 1e-9) {
+          if (!readyAt.has(id)) readyAt.set(id, t);
+        } else readyAt.delete(id);
+      }
     }
 
     // A night ends when Wake up starts its cycle (it runs for a whole cycle).
@@ -130,5 +217,5 @@ export function simulate(bot: Bot, opts: SimOptions): SimResult {
     }
   }
 
-  return { bot, ticks: Math.min(t + 1, maxTicks), finishTick, stuck, events, purchases, nodes, resources, sleeps, game };
+  return { bot, ticks: Math.min(t + 1, maxTicks), finishTick, stuck, events, purchases, asleepTicks, nodes, resources, sleeps, game };
 }

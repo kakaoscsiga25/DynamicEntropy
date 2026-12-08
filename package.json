@@ -10,7 +10,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "sim": "node src/sim/run.ts",
-    "balance": "node src/sim/balance.ts"
+    "balance": "node src/sim/balance.ts",
+    "auto": "node src/sim/auto.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.1.0",

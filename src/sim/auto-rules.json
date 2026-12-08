@@ -1,0 +1,42 @@
+{
+  "about": "Rules of the automatic balance loop (npm run auto). Times in seconds of awake game time. Edit freely; every entry says why it's there.",
+  "targets": {
+    "small": { "wait": [20, 40], "why": "an ordinary upgrade: the player always has something to want soon" },
+    "big": { "wait": [60, 180], "why": "a big-impact upgrade (the top quarter by impact, and every innovation): up to 2-3 minutes" },
+    "pause": { "wait": [60, 120], "why": "right after an innovation: time to understand the new thing and play with it" },
+    "final": { "wait": [300, 900], "why": "the final upgrade: 5-15 minutes" },
+    "game": { "time": [5400, 7200], "why": "the whole game without sleep: 1.5-2 hours" },
+    "furnace": { "at": [0.667, 0.75], "why": "the Furnace is built at 2/3-3/4 of the game (awake time)" },
+    "bigShare": { "share": 0.25, "why": "the top quarter by impact counts as big" }
+  },
+  "tuning": {
+    "step": { "value": 0.5, "why": "how much of a correction one iteration makes (damping)" },
+    "stepLimit": { "value": 1.5, "why": "one iteration changes a value at most this many times up or down" },
+    "price": { "range": [0.1, 10], "why": "an upgrade's price stays within this many times its content value" },
+    "output": { "range": [1, 4], "why": "a node's output only grows (up to 4x its content value): less of a resource starves whole chains (less wood, no fire, no bricks); slower is done by prices" },
+    "systematic": { "count": 2, "why": "a resource is retuned (its makers) when at least this many upgrades waited for it" },
+    "stall": { "iterations": 3, "improve": 0.05, "why": "no 5% better in 3 iterations: back to before them, with new random step sizes (0.5-1.5x)" },
+    "run": { "hours": 30, "stuckHours": 3, "why": "one play of the ordered bot: at most this long (game time), given up after this long without a purchase" }
+  },
+  "finalStorage": { "range": [1.2, 1.5], "why": "content test: waking up needs 120-150% of what the storage holds at first" },
+  "locked": [
+    { "node": "fertilize", "why": "content test: Fertilize makes 1 Soil a cycle, a bit less than the Field uses at most" },
+    { "node": "field", "res": "soil", "why": "content test: a third fallow settles the Soil at 50" },
+    { "node": "gather_wood", "why": "content test: gathering wood never keeps a fire going" },
+    { "node": "flock", "why": "content test: the Flock eats hay and leaves manure per sheep" },
+    { "node": "compost_heap", "why": "content test: the Compost bays make the heap three times as big" },
+    { "node": "pump", "why": "content test: every pump step pumps twice as much as the one before" },
+    { "upgrade": "clay_pipes", "why": "content test: pump steps cost 2-4 times the one before" },
+    { "upgrade": "bigger_pump", "why": "content test: pump steps cost 2-4 times the one before" },
+    { "upgrade": "double_pump", "why": "content test: pump steps cost 2-4 times the one before" },
+    { "upgrade": "pump_house", "why": "content test: pump steps cost 2-4 times the one before" },
+    { "node": "fireplace", "why": "temperatures aren't tuned (80/220 degrees, the 210 degree Fireplace)" },
+    { "node": "furnace", "why": "temperatures aren't tuned (80/220 degrees, 300 degrees at most)" },
+    { "node": "sew_clothes", "why": "clothes and injuries get a balance of their own" },
+    { "node": "start_fire", "why": "starters get a balance of their own" },
+    { "node": "garden", "why": "starters get a balance of their own" },
+    { "node": "wild_fermentation", "why": "starters get a balance of their own" },
+    { "node": "tame_sheep", "why": "starters get a balance of their own" },
+    { "node": "catch_fry", "why": "starters get a balance of their own" }
+  ]
+}

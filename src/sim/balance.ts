@@ -691,6 +691,22 @@ function content(data: GameData): Content {
 }
 
 /**
+ * An innovation: an upgrade that makes something new possible: it builds a
+ * node, adds an output a node didn't have, or it's a state (the stable fire).
+ */
+export function isInnovation(data: GameData, u: UpgradeDef): boolean {
+  const nodeMakes = (id: string) => {
+    const d = data.converters.find((c) => c.id === id);
+    return new Set([...(d?.makes ?? []), ...(d?.parts ?? []).flatMap((p) => p.makes ?? [])].map((r) => r.res));
+  };
+  return (
+    isState(u.id) ||
+    data.converters.some((c) => c.requires === u.id) ||
+    u.changes.some((ch) => (ch.makes ?? []).some((r) => (r.amount ?? 0) > 0 && !nodeMakes(ch.converter).has(r.res)))
+  );
+}
+
+/**
  * What every upgrade can't come before (in the final world): what it requires,
  * what builds the node it sits on, what makes a cost possible at all (a node
  * or a recipe line only an upgrade adds) or gives the storage room a cost
@@ -704,13 +720,7 @@ export function dependencies(data: GameData = DATA): Map<string, string[]> {
   const direct = new Map(ranked.map((x) => [x, new Set(before(x))]));
   // Upgrades that make something possible (a node, a new output, a state) are checked without
   // themselves too: when you pay for the Furnace, it can't make its own bricks yet.
-  const nodeMakes = (id: string) => {
-    const d = data.converters.find((c) => c.id === id);
-    return new Set([...(d?.makes ?? []), ...(d?.parts ?? []).flatMap((p) => p.makes ?? [])].map((r) => r.res));
-  };
-  const enables = (u: UpgradeDef) =>
-    isState(u.id) || data.converters.some((c) => c.requires === u.id) || u.changes.some((ch) => (ch.makes ?? []).some((r) => (r.amount ?? 0) > 0 && !nodeMakes(ch.converter).has(r.res)));
-  const enablers = new Set(ranked.filter((x) => enables(byId.get(x)!)));
+  const enablers = new Set(ranked.filter((x) => isInnovation(data, byId.get(x)!)));
   const without = (out: string[]) => {
     const bought = new Set(everything);
     for (const o of out) bought.delete(o);

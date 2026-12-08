@@ -894,9 +894,10 @@ export function buildStack({ data = DATA, pumpAwake = PUMP_AWAKE, onStep }: RunO
   const flood = floodPlan(data, pumpAwake);
   const milestones = milestonesOf(data, pumpAwake).filter((m) => ranked.has(m));
   /** Per milestone: what needed it at the last look (checked first next time). */
-  const needer = new Map<string, { by: string; why: string }>();
+  /** (`flood`: needed for the mine's depth: by everything left, not by one of them.) */
+  const needer = new Map<string, { by: string; why: string; flood?: boolean }>();
   /** Does anything left in the world still really need milestone m? And the biggest slowdown without it otherwise. */
-  const stillNeeds = (m: string): { need: { by: string; why: string } | null; worst?: string } => {
+  const stillNeeds = (m: string): { need: { by: string; why: string; flood?: boolean } | null; worst?: string } => {
     const others = [...ranked].filter((x) => x !== m);
     for (const x of others) {
       const why = structuralNeed(byId.get(x)!, before(x), m);
@@ -908,7 +909,7 @@ export function buildStack({ data = DATA, pumpAwake = PUMP_AWAKE, onStep }: RunO
       const ore = others.reduce((s, x) => s + oreOf(flood, byId.get(x)), 0);
       const { steps, why } = pumpNeeds(flood, ore, step);
       const by = [...others].reverse().find((x) => oreOf(flood, byId.get(x)) > 0);
-      if (steps.length && by) return { need: { by, why } };
+      if (steps.length && by) return { need: { by, why, flood: true } };
     }
     const last = needer.get(m)?.by;
     const check = last && ranked.has(last) ? [last, ...others.filter((x) => x !== last)] : others;
@@ -953,7 +954,10 @@ export function buildStack({ data = DATA, pumpAwake = PUMP_AWAKE, onStep }: RunO
           continue;
         }
         const e = measure(worldWithout(m), byId.get(m)!, sleepSide);
-        e.milestone = { ...(needer.get(m) ?? { by: '', why: 'nothing needs it' }), before: worst };
+        const { flood: deep, ...note } = needer.get(m) ?? { by: '', why: 'nothing needs it' };
+        // Needed for the depth: first by the upgrade right after it in the game (the last one taken out).
+        const after = deep ? [...stack].reverse().find((x) => !milestones.includes(x.id)) : undefined;
+        e.milestone = { ...note, by: after?.id ?? note.by, before: worst };
         takeOut(e);
         placed = true;
       }
